@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Library</title>
+<link rel="stylesheet" href="/nas-library/books.css">
+<script src="/nas-library/books.js"></script>
+</head>
+<body>
+<div class="app">
+  <aside id="side"></aside>
+  <main id="main"><div id="view"></div></main>
+</div>
+<script>
+let books = [];
+const SUGGEST = ['first aid', 'photosynthesis', 'python list comprehension', 'roman empire', 'water purification', 'black holes',
+  'vitamin d deficiency', 'how to tie a bowline knot', 'javascript promises', 'world war ii', 'pythagorean theorem', 'solar panels'];
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+                set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
+
+async function load() {
+  const [xml, mine] = await Promise.all([fetch('/catalog/v2/entries?count=100000').then(r => r.text()),
+    fetch('/nas-library/api/mybooks').then(r => r.json()).catch(() => ({}))]);
+  const d = new DOMParser().parseFromString(xml, 'application/xml');
+  books = [...d.getElementsByTagName('entry')].map(e => {
+    const g = t => e.getElementsByTagName(t)[0]?.textContent || '';
+    const links = [...e.getElementsByTagName('link')];
+    const name = g('name'), tags = g('tags').split(';');
+    return {
+      key: name, name, title: g('title'), summary: g('summary'), lang: g('language').split(',')[0],
+      category: g('category') || (tags.find(t => t.startsWith('_category:')) || '').split(':')[1] || name.split('_')[0],
+      author: (e.getElementsByTagName('author')[0]?.getElementsByTagName('name')[0]?.textContent || '').replace(/^[\s\-–]+$/, ''),
+      date: g('issued') || g('updated'), articles: +g('articleCount') || 0, flavour: g('flavour'),
+      icon: links.find(l => (l.getAttribute('rel') || '').includes('thumbnail'))?.getAttribute('href') || '',
+      href: links.find(l => l.getAttribute('type') === 'text/html')?.getAttribute('href') || '#',
+      video: tags.includes('_videos:yes'), id: g('id').replace('urn:uuid:', ''),
+    };
+  }).map(b => { const m = mine[b.id] || {}; return { ...b, origTitle: b.title, title: m.title || b.title, file: m.file, size: m.size, added: m.added }; });
+  route();
+}
+
+const cat = b => titleCase(b.category || 'other');
+const kind = b => b.video ? 'Video' : 'Book';
+const count = b => b.articles ? fmtN(b.articles) + (b.video ? ' items' : ' articles') : '';
+const byDate = a => [...a].sort((x, y) => (y.date || '').localeCompare(x.date || ''));
+const byTitle = a => [...a].sort((x, y) => x.title.localeCompare(y.title));
+const ago = t => { const d = Math.round((Date.now() - t) / 864e5); return d < 1 ? 'Today' : d === 1 ? 'Yesterday' : d + ' days ago'; };
+
+function bookTile(b) {
+  return `<a class="book" href="${esc(b.href)}" data-open="${esc(b.key)}" title="${esc(b.summary)}">${cover(b)}
+    <div class="meta"><div class="t">${esc(b.title)}</div><div class="s">${esc([count(b), LANGS[b.lang] || b.lang].filter(Boolean).join(' · '))}</div></div></a>`;
+}
+const isNew = b => b.added && Date.now() / 1000 - b.added < 14 * 864e2 && !store.get('kiwix_opened', []).some(o => o.key === b.key);
+function libTile(b) {
+  return `<div class="book-wrap"><a class="book" href="${esc(b.href)}" data-open="${esc(b.key)}" title="${esc(b.title)} – ${esc(b.summary)}">${cover(b)}</a>
+    <div class="foot">${isNew(b) ? '<span class="new">NEW</span>' : `<span class="sz">${esc(count(b))}</span>`}<span class="sp"></span>
+    ${b.size ? `<span class="sz">${fmtB(b.size)}</span>` : ''}<button class="dots" data-menu="${esc(b.id)}" title="More">•••</button></div></div>`;
+}
+function contCard(b, when) {
+  const [a, c] = pal(b.key);
+  return `<a class="ccard" href="${esc(b.href)}" data-open="${esc(b.key)}" style="background:linear-gradient(120deg, ${c}, ${a})">
+    <div class="mini">${cover(b, false)}</div>
+    <div style="min-width:0"><div class="t">${esc(b.title)}</div><div class="s">${esc(b.author || cat(b))}</div>
+    <div class="s">${esc(kind(b))} · ${esc(when)}</div></div></a>`;
+}
+function listRow(b, btn = 'Open') {
+  return `<a class="row" href="${esc(b.href)}" data-open="${esc(b.key)}"><div class="thumb">${cover(b, false)}</div>
+    <div class="body"><div class="t">${esc(b.title)}<span class="lang">${esc(LANG2[b.lang] || b.lang)}</span></div>
+    <div class="s">${esc(b.author || cat(b))}</div><div class="x">${esc(kind(b))}${count(b) ? ' · ' + esc(count(b)) : ''}</div></div>
+    <span class="pill">${btn}</span></a>`;
+}
+const shelfBand = (title, sub, list, link, alt) => `<section class="band${alt ? ' alt' : ''}"><div class="head">
+  <h2${link ? ` class="link" data-go="${esc(link)}"` : ''}>${esc(title)}</h2>${sub ? `<p class="subtitle">${esc(sub)}</p>` : ''}</div>
+  <div class="shelf">${list.map(bookTile).join('')}</div></section>`;
+const sugg = (text, href, q) => `<a class="sugg" href="${esc(href)}"${q ? ` data-q="${esc(q)}"` : ''}>${icon('search')}<span>${esc(text)}</span></a>`;
+const fullText = (q, b) => '/search?pattern=' + encodeURIComponent(q) + (b ? '&books.name=' + encodeURIComponent(b.name) : '');
+
+function cats() {
+  const m = {}; books.forEach(b => m[cat(b)] = (m[cat(b)] || 0) + 1);
+  return Object.keys(m).sort().map(c => [c, m[c]]);
+}
+
+function viewHome() {
+  if (!books.length) return `<div class="page"><h1>Home</h1><p class="empty">No books yet. Open the <a href="/nas-library/" style="color:var(--accent)">Book Store</a> to get some.</p></div>`;
+  const opened = store.get('kiwix_opened', []).map(o => ({ b: books.find(x => x.key === o.key), t: o.t })).filter(o => o.b);
+  const cont = opened.length ? opened.slice(0, 10).map(o => contCard(o.b, ago(o.t)))
+    : byDate(books).slice(0, 10).map(b => contCard(b, count(b) || 'New'));
+  let html = `<div class="page" style="padding-bottom:10px"><h1>Home</h1></div>
+    <section class="band alt"><div class="head"><h2>${opened.length ? 'Continue' : 'Start Reading'}</h2></div><div class="cont">${cont.join('')}</div></section>`;
+  html += shelfBand('New & Trending', 'The newest books on your NAS.', byDate(books).slice(0, 14), 'recent', false);
+  let alt = true;
+  for (const [c] of cats()) {
+    const list = byTitle(books.filter(b => cat(b) === c));
+    if (list.length < 2) continue;
+    html += shelfBand(c, 'Explore everything in this collection.', list, 'c/' + c, alt); alt = !alt;
+  }
+  html += shelfBand('All Books', `${books.length} book${books.length === 1 ? '' : 's'} on your NAS.`, byTitle(books), 'all', alt);
+  return html;
+}
+
+function searchBody(q) {
+  const qq = q.trim().toLowerCase();
+  if (!qq) {
+    const day = new Date().toDateString();
+    const pick = [...books].sort((a, b) => hash(a.key + day) - hash(b.key + day)).slice(0, 8);
+    const recent = store.get('kiwix_searches', []);
+    const trend = [...recent, ...SUGGEST.filter(s => !recent.includes(s))].slice(0, 10);
+    return `<h2>Discover</h2><div class="cols2 ruled">${pick.map(b => listRow(b)).join('')}</div>
+      <h2 style="margin-top:34px">${recent.length ? 'Recent & Suggested' : 'Suggested'}</h2><div class="cols2 ruled">${trend.map(s => sugg(s, fullText(s), s)).join('')}</div>
+      <a class="more" href="/#all">Browse everything in your library ›</a>`;
+  }
+  const t = q.trim();
+  const hits = byTitle(books.filter(b => (b.title + ' ' + b.summary + ' ' + b.author + ' ' + b.category).toLowerCase().includes(qq)));
+  return `${hits.length ? `<h2>Books</h2><div class="cols2 ruled">${hits.map(b => listRow(b)).join('')}</div>` : ''}
+    <h2 style="margin-top:${hits.length ? 34 : 0}px">Search Inside</h2><div class="cols2 ruled">
+      ${sugg(`“${t}” in every book`, fullText(t), t)}
+      ${[...books].sort((a, b) => b.articles - a.articles).slice(0, 7).map(b => sugg(`“${t}” in ${b.title}`, fullText(t, b), t)).join('')}
+    </div><p class="subtitle" style="margin-top:14px">Press Return to search inside every book.</p>`;
+}
+function viewSearch(q) {
+  return `<div class="topsearch"><label>${icon('search')}<input id="q" type="search" placeholder="Search your library" autocomplete="off" value="${esc(q)}"></label></div>
+    <div class="page" style="padding-top:28px" id="sres">${searchBody(q)}</div>`;
+}
+
+function viewGrid(title, list, sub) {
+  return `<div class="page"><h1>${esc(title)}</h1><p class="subtitle" style="margin:6px 0 44px">${esc(sub || `${list.length} item${list.length === 1 ? '' : 's'}`)}</p>
+    ${list.length ? `<div class="lib">${list.map(libTile).join('')}</div>` : '<p class="empty">Nothing here yet.</p>'}</div>`;
+}
+
+function route() {
+  const h = decodeURIComponent(location.hash.slice(1)) || 'home';
+  const [r, ...rest] = h.split('/'); const arg = rest.join('/');
+  $('#side').innerHTML = sidebar(r === 'c' ? 'c/' + arg : r, cats());
+  let html;
+  if (r === 'search') html = viewSearch(arg);
+  else if (r === 'all') html = viewGrid('All', byTitle(books));
+  else if (r === 'recent') html = viewGrid('Recently Added', byDate(books));
+  else if (r === 'books') html = viewGrid('Books', byTitle(books.filter(b => !b.video)));
+  else if (r === 'videos') html = viewGrid('Videos', byTitle(books.filter(b => b.video)));
+  else if (r === 'c') html = viewGrid(arg, byTitle(books.filter(b => cat(b) === arg)));
+  else html = viewHome();
+  document.title = r === 'search' ? 'Search' : r === 'home' ? 'Home' : 'Library';
+  $('#view').innerHTML = html; $('#main').scrollTop = 0;
+  const q = $('#q');
+  if (q) {
+    q.focus(); q.setSelectionRange(q.value.length, q.value.length);
+    q.addEventListener('input', () => { history.replaceState(null, '', '#search/' + encodeURIComponent(q.value)); $('#sres').innerHTML = searchBody(q.value); });
+    q.addEventListener('keydown', e => { if (e.key === 'Enter' && q.value.trim()) { remember(q.value.trim()); location.href = fullText(q.value.trim()); } });
+  }
+}
+function remember(s) { const r = store.get('kiwix_searches', []).filter(x => x !== s); r.unshift(s); store.set('kiwix_searches', r.slice(0, 6)); }
+
+document.addEventListener('click', e => {
+  const go = e.target.closest('[data-go]'); if (go) { location.hash = go.dataset.go; return; }
+  const o = e.target.closest('[data-open]');
+  if (o) { const l = store.get('kiwix_opened', []).filter(x => x.key !== o.dataset.open); l.unshift({ key: o.dataset.open, t: Date.now() }); store.set('kiwix_opened', l.slice(0, 20)); }
+  const s = e.target.closest('[data-q]'); if (s) remember(s.dataset.q);
+});
+// ---- ••• menu: Share (download to this device), Rename…, Remove… ----
+const MI = { share: '<path d="M8 2v8M5 5l3-3 3 3"/><path d="M4 8H3v6h10V8h-1"/>', rename: '<path d="M3 13h2l7-7-2-2-7 7z"/><path d="M10 4l2 2"/>',
+  remove: '<path d="M3 4h10M6 4V2.5h4V4M4.5 4l.7 9.5h5.6l.7-9.5"/>' };
+const mi = k => `<svg viewBox="0 0 16 16">${MI[k]}</svg>`;
+function closeMenu() { document.querySelector('.menu')?.remove(); document.querySelectorAll('.dots.on').forEach(d => d.classList.remove('on')); }
+function openMenu(btn) {
+  closeMenu(); const b = books.find(x => x.id === btn.dataset.menu); if (!b) return;
+  btn.classList.add('on');
+  const m = document.createElement('div'); m.className = 'menu';
+  m.innerHTML = `<button data-act="share">${mi('share')}Share (download to this device)</button><hr>
+    <button data-act="rename">${mi('rename')}Rename…</button><hr><button data-act="remove">${mi('remove')}Remove…</button>`;
+  document.body.appendChild(m);
+  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w / 2 - 10)) + 'px';
+  m.style.top = (r.bottom + h + 6 > innerHeight ? r.top - h - 6 : r.bottom + 6) + 'px';
+  m.onclick = e => { const a = e.target.closest('[data-act]'); if (!a) return; closeMenu(); ({ share, rename, remove })[a.dataset.act](b); };
+}
+function share(b) {
+  const a = document.createElement('a'); a.href = '/nas-library/api/file/' + b.id; a.download = b.file || ''; document.body.appendChild(a); a.click(); a.remove();
+}
+function dialog(html, onok) {
+  const s = document.createElement('div'); s.className = 'scrim'; s.innerHTML = `<div class="alert" role="alertdialog">${html}</div>`;
+  document.body.appendChild(s);
+  const close = () => { s.remove(); removeEventListener('keydown', key); };
+  const key = e => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && document.activeElement?.tagName !== 'BUTTON') s.querySelector('[data-ok]').click(); };
+  addEventListener('keydown', key);
+  s.onclick = async e => {
+    if (e.target === s || e.target.closest('[data-cancel]')) return close();
+    const ok = e.target.closest('[data-ok]'); if (!ok) return;
+    ok.disabled = true; try { await onok(s); close(); } catch (err) { ok.disabled = false; s.querySelector('.msg').textContent = err.message; }
+  };
+  (s.querySelector('input') || s.querySelector('[data-ok]')).focus();
+  return s;
+}
+async function post(p, body) { const r = await fetch('/nas-library/api/' + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; }
+function rename(b) {
+  const s = dialog(`<h3>Rename “${esc(b.title)}”</h3><p class="msg">Only the name shown here changes. It stays when the book is auto-updated.</p>
+    <input id="newtitle" value="${esc(b.title)}" maxlength="200"><div class="btns"><button class="primary" data-ok>Rename</button>
+    <button data-cancel>${b.title !== b.origTitle ? 'Cancel' : 'Cancel'}</button>${b.title !== b.origTitle ? '<button data-reset>Use original name</button>' : ''}</div>`,
+    async s => { await post('rename', { id: b.id, title: s.querySelector('#newtitle').value }); b.title = s.querySelector('#newtitle').value.trim() || b.origTitle; route(); });
+  s.querySelector('#newtitle').select();
+  s.querySelector('[data-reset]')?.addEventListener('click', () => { s.querySelector('#newtitle').value = ''; s.querySelector('[data-ok]').click(); });
+}
+function remove(b) {
+  dialog(`<h3>Do you want to delete “${esc(b.title)}” from the NAS?</h3><p class="msg">The ${b.size ? fmtB(b.size) + ' ' : ''}file is deleted for every device. You can download it again from the Book Store.</p>
+    <div class="btns"><button class="danger" data-ok>Delete</button><button data-cancel>Cancel</button></div>`,
+    async () => { await post('remove', { id: b.id }); books = books.filter(x => x.id !== b.id); route(); });
+}
+document.addEventListener('click', e => {
+  const d = e.target.closest('.dots'); if (d) { e.preventDefault(); d.classList.contains('on') ? closeMenu() : openMenu(d); return; }
+  if (!e.target.closest('.menu')) closeMenu();
+}, true);
+addEventListener('scroll', closeMenu, true);
+addEventListener('hashchange', route);
+$('#side').innerHTML = sidebar('home');
+load().catch(() => { $('#view').innerHTML = '<div class="page"><h1>Home</h1><p class="empty">Kiwix is starting. Reload in a moment.</p></div>'; });
+</script>
+</body>
+</html>

@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Book Store</title>
+<link rel="stylesheet" href="/nas-library/books.css">
+<script src="/nas-library/books.js"></script>
+<style>
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 4px 0 26px; }
+  .controls .field { flex: 1; min-width: 240px; }
+  select { appearance: none; -webkit-appearance: none; border: 0; background: var(--field); color: var(--text); font: inherit; border-radius: 8px; padding: 8px 30px 8px 12px; cursor: pointer;
+    background-image: linear-gradient(45deg, transparent 50%, var(--sub) 50%), linear-gradient(135deg, var(--sub) 50%, transparent 50%);
+    background-position: calc(100% - 16px) 52%, calc(100% - 11px) 52%; background-size: 5px 5px; background-repeat: no-repeat; }
+  .panel { background: var(--band); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .panel .meta2 { font-size: 12.5px; color: var(--sub); margin-top: 4px; }
+  .panel b { font-weight: 600; }
+  #jobs:empty { display: none; }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .act { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; }
+  .act .x { font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .err { color: #ff453a; }
+  #more { display: block; margin: 34px auto 0; }
+  #more[hidden] { display: none; }
+  .tools { display: flex; gap: 10px; align-items: center; margin-top: 22px; }
+  .tools .field { flex: 1; max-width: 520px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside id="side"></aside>
+  <main id="main">
+    <div class="page" style="padding-bottom:26px"><h1>Book Store</h1>
+      <div class="tools"><label class="field"><svg viewBox="0 0 20 20"><path d="M8.5 11.5l3-3M9 6.5l1.3-1.3a3 3 0 014.2 4.2L13.2 10.7M11 13.5l-1.3 1.3a3 3 0 01-4.2-4.2L6.8 9.3"/></svg>
+        <input type="url" id="link" placeholder="Paste a .zim link to download it to the NAS" autocomplete="off"></label>
+        <button class="pill solid" id="linkbtn">Get</button></div>
+    </div>
+    <section class="band" style="padding-top:6px"><div class="banners" id="banners"></div></section>
+    <section class="band alt"><div class="head"><h2 class="link" data-sort="newest">New &amp; Trending</h2><p class="subtitle">Recently published on library.kiwix.org.</p></div>
+      <div class="shelf" id="newshelf"></div></section>
+    <section class="band"><div class="head"><h2 class="link" data-sort="articles">Top Charts</h2><p class="subtitle">The biggest libraries by number of articles.</p></div>
+      <div class="cols3 ruled" id="charts"></div></section>
+    <section class="band alt" id="browse"><div class="head"><h2>Browse</h2><p class="subtitle" id="count"></p></div>
+      <div class="controls">
+        <label class="field"><svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L18 18"/></svg>
+          <input type="search" id="q" placeholder="Search the Book Store (wiktionary, gutenberg, ifixit…)" autocomplete="off"></label>
+        <select id="lang"><option value="eng">English</option></select>
+        <select id="cat"><option value="">All categories</option></select>
+        <select id="sort"><option value="">Featured</option><option value="newest">Newest</option><option value="largest">Largest</option>
+          <option value="smallest">Smallest</option><option value="articles">Most articles</option><option value="title">Title A–Z</option></select>
+      </div>
+      <div id="jobs"></div>
+      <div class="grid" id="results"></div>
+      <button class="pill accent" id="more" hidden>Show More</button>
+    </section>
+    <section class="band"><div class="panel" id="upd" style="margin:0"><b>Automatic Updates</b>
+      <button class="pill accent" id="checknow" style="float:right;padding:6px 12px">Check Now</button><div class="meta2" id="updtxt">…</div></div></section>
+  </main>
+</div>
+<script>
+let start = 0, total = 0, timer;
+const label = { on_nas: 'On Shelf', done: 'On Shelf', queued: 'Queued', downloading: 'Loading…', verifying: 'Checking…', error: 'Retry' };
+const BANNERS = [
+  ['wikipedia', 'The essential', 'All of human knowledge, offline.', 'Wikipedia', '#3d6fb8', '#c9dbf5', '“'],
+  ['stack_exchange', 'For builders', 'Every answer to every coding question.', 'Stack Exchange', '#4a1a75', '#c5e09b', '”'],
+  ['gutenberg', 'Classics', 'Find brilliant books, free forever.', 'Project Gutenberg', '#d0912f', '#2647c9', '§'],
+  ['ted', 'Watch', 'Ideas worth spreading, on your NAS.', 'TED Talks', '#c33b3b', '#ffd6d0', '▶'],
+  ['iFixit', 'Hands-on', 'Repair guides for nearly everything.', 'iFixit', '#c77ab8', '#2c6b2a', '⚙'],
+  ['wikivoyage', 'Go somewhere', 'Travel guides for the whole world.', 'Wikivoyage', '#1f7a6d', '#f4e3b5', '✈'],
+  ['phet', 'Learn', 'Interactive science and maths simulations.', 'PhET', '#2a2a6e', '#ffcf4a', '∑'],
+];
+
+async function api(p, opt) { const r = await fetch('/nas-library/api/' + p, opt); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; }
+const catOf = x => x.category || ((x.url || '').match(/\/zim\/([^/]+)\//) || [])[1] || '';
+const toBook = x => ({ key: (x.file || x.title).replace(/_\d{4}-\d{2}[a-z]?\.zim$/, ''), title: x.title, author: titleCase(catOf(x)), category: catOf(x),
+  flavour: x.flavour, icon: x.icon ? '/nas-library/icon' + x.icon.split('?')[0] : '' });
+const busy = st => ['queued', 'downloading', 'verifying', 'on_nas', 'done'].includes(st);
+const getBtn = x => `<button class="pill dl${busy(x.status) ? '' : ' accent'}" data-url="${esc(x.url)}" data-size="${x.size}" data-title="${esc(x.title)}" ${busy(x.status) ? 'disabled' : ''}>${esc(label[x.status] || 'Get')}</button>`;
+
+function card(x) {
+  return `<div class="book" data-file="${esc(x.file)}" title="${esc(x.summary)}">${cover(toBook(x))}
+    <div class="meta"><div class="t">${esc(x.title)}</div><div class="s">${esc(x.summary)}</div></div>
+    <div class="act">${getBtn(x)}<span class="x">${fmtB(x.size)}${x.articles ? ' · ' + fmtN(x.articles) + ' articles' : ''}</span></div></div>`;
+}
+function chartRow(x, i) {
+  return `<div class="row" data-file="${esc(x.file)}" title="${esc(x.summary)}"><div class="thumb">${cover(toBook(x), false)}</div><div class="rank">${i + 1}</div>
+    <div class="body"><div class="t">${esc(x.title)}</div><div class="x">${fmtN(x.articles)} articles · ${fmtB(x.size)}</div></div>${getBtn(x)}</div>`;
+}
+
+function banners() {
+  $('#banners').innerHTML = BANNERS.map(([c, eye, hl, name, bg, fg, glyph]) => `<div class="banner" data-cat="${esc(c)}">
+    <div class="eye">${esc(eye)}</div><div class="hl">${esc(hl)}</div>
+    <div class="tile" style="background:${bg};color:${fg}"><span class="big">${glyph}</span><b>${esc(name)}</b></div></div>`).join('');
+}
+
+async function shelves() {
+  const lang = $('#lang').value || 'eng';
+  try {
+    const n = await api('search?' + new URLSearchParams({ lang, sort: 'newest', count: 16, start: 0 }));
+    $('#newshelf').innerHTML = n.items.map(card).join('');
+    const t = await api('search?' + new URLSearchParams({ lang, sort: 'articles', count: 30, start: 0 }));
+    const seen = new Set(), top = t.items.filter(x => { const k = x.title + x.flavour; if (seen.has(x.title)) return false; seen.add(x.title); return true; }).slice(0, 12);
+    // fill column by column, like Apple Books Top Charts
+    const cols = [0, 1, 2].map(c => top.slice(c * 4, c * 4 + 4).map((x, i) => chartRow(x, c * 4 + i)).join(''));
+    $('#charts').innerHTML = cols.map(c => `<div>${c}</div>`).join('');
+  } catch (e) { $('#newshelf').innerHTML = `<p class="empty err">Could not reach library.kiwix.org: ${esc(e.message)}</p>`; }
+}
+
+async function loadLists() {
+  try {
+    const l = await api('lists');
+    $('#lang').innerHTML = '<option value="">All languages</option>' + l.languages.sort((a, b) => a.name.localeCompare(b.name))
+      .map(x => `<option value="${esc(x.code)}"${x.code === 'eng' ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+    $('#cat').innerHTML = '<option value="">All categories</option>' + l.categories.map(x => `<option value="${esc(x.name)}">${esc(titleCase(x.name))}</option>`).join('');
+  } catch (e) { /* optional */ }
+}
+
+async function load(reset = true) {
+  if (reset) { start = 0; $('#results').innerHTML = ''; }
+  const p = new URLSearchParams({ q: $('#q').value.trim(), lang: $('#lang').value, category: $('#cat').value, sort: $('#sort').value, start, count: 40 });
+  $('#count').textContent = 'Loading…';
+  try {
+    const r = await api('search?' + p);
+    total = r.total; start += r.items.length;
+    $('#count').textContent = `${fmtN(total)} books`;
+    $('#results').insertAdjacentHTML('beforeend', r.items.map(card).join(''));
+    $('#more').hidden = start >= total;
+  } catch (e) { $('#count').innerHTML = `<span class="err">Could not reach library.kiwix.org: ${esc(e.message)}</span>`; }
+}
+
+document.addEventListener('click', async ev => {
+  const bn = ev.target.closest('.banner');
+  if (bn) { $('#cat').value = bn.dataset.cat; $('#sort').value = 'articles'; $('#q').value = ''; load(); $('#browse').scrollIntoView({ behavior: 'smooth' }); return; }
+  const hs = ev.target.closest('[data-sort]');
+  if (hs) { $('#sort').value = hs.dataset.sort; $('#cat').value = ''; $('#q').value = ''; load(); $('#browse').scrollIntoView({ behavior: 'smooth' }); return; }
+  const b = ev.target.closest('button.dl'); if (!b || b.disabled) return;
+  if (!confirm(`Download "${b.dataset.title}" (${fmtB(+b.dataset.size)}) to the NAS?`)) return;
+  b.disabled = true; b.textContent = 'Starting…';
+  try { await api('download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: b.dataset.url }) }); poll(); }
+  catch (e) { b.disabled = false; b.textContent = 'Get'; alert(e.message); }
+});
+
+async function poll() {
+  clearTimeout(timer);
+  try {
+    const s = await api('status');
+    $('#side').innerHTML = sidebar('store', [], `<div class="foot">${fmtB(s.free)} free on the NAS</div>`);
+    const rows = Object.entries(s.jobs).sort();
+    $('#jobs').innerHTML = rows.map(([f, j]) => {
+      const pct = j.size ? Math.floor(100 * (j.done || 0) / j.size) : 0;
+      const txt = j.state === 'downloading' ? `${pct}% · ${fmtB(j.done || 0)} of ${fmtB(j.size)} · ${fmtB(j.speed || 0)}/s${j.mirror ? ' from ' + esc(j.mirror) : ''}`
+        : j.state === 'verifying' ? 'Checking the file…' : j.state === 'done' ? 'Ready. It is on your Home shelf.'
+        : j.state === 'error' ? `<span class="err">${esc(j.error)}</span>` : 'Queued';
+      return `<div class="panel"><b>${esc(f)}</b><div class="meta2">${txt}</div>${['downloading', 'verifying'].includes(j.state) ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>`;
+    }).join('');
+    for (const [f, j] of rows) document.querySelectorAll(`[data-file="${CSS.escape(f)}"] button.dl`).forEach(btn => {
+      btn.textContent = label[j.state] || 'Get'; btn.disabled = j.state !== 'error'; btn.classList.toggle('accent', j.state === 'error');
+    });
+    const u = s.updater || {}, d = ts => ts ? new Date(ts * 1000).toLocaleString() : 'never';
+    $('#updtxt').innerHTML = (u.running ? '<b>Checking for new versions now…</b><br>' : '')
+      + `Every week each book on the NAS is compared with library.kiwix.org. Newer versions are downloaded and checked, and the old version is deleted once the new one is live.<br>Last check: ${esc(d(u.last_check))} · Next: ${esc(u.last_check ? d(u.next_check) : 'within the hour')}`
+      + (u.log && u.log.length ? '<br>' + u.log.slice(0, 4).map(l => `${esc(new Date(l.t * 1000).toLocaleDateString())}: ${esc(l.msg)}`).join('<br>') : '');
+    $('#checknow').disabled = !!u.running;
+    if (u.running || rows.some(([, j]) => ['queued', 'downloading', 'verifying'].includes(j.state))) timer = setTimeout(poll, 2000);
+  } catch (e) { timer = setTimeout(poll, 5000); }
+}
+
+$('#linkbtn').addEventListener('click', async () => {
+  const url = $('#link').value.trim(); if (!url) return;
+  const b = $('#linkbtn'); b.disabled = true; b.textContent = 'Starting…';
+  try { const r = await api('download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }); $('#link').value = ''; b.textContent = r.message === 'started' ? 'Started' : r.message; poll(); }
+  catch (e) { alert(e.message); }
+  setTimeout(() => { b.disabled = false; b.textContent = 'Get'; }, 2500);
+});
+$('#link').addEventListener('keydown', e => { if (e.key === 'Enter') $('#linkbtn').click(); });
+$('#checknow').addEventListener('click', async () => { $('#checknow').disabled = true; await api('check-updates', { method: 'POST' }); setTimeout(poll, 1000); });
+let deb; $('#q').addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(load, 400); });
+$('#lang').addEventListener('change', () => { load(); shelves(); });
+$('#cat').addEventListener('change', () => load());
+$('#sort').addEventListener('change', () => load());
+$('#more').addEventListener('click', () => load(false));
+$('#side').innerHTML = sidebar('store');
+banners();
+loadLists().then(() => { load(); shelves(); }); poll();
+</script>
+</body>
+</html>

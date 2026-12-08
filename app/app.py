@@ -1,0 +1,637 @@
+#!/usr/bin/env python3
+"""Kiwix Library: an Apple Books-style front end for kiwix-serve.
+
+- Serves a Home / Search / Library UI (home.html) and a Book Store
+  (library.html) built on the kiwix-serve OPDS catalogue.
+- Proxies everything else to kiwix-serve (KIWIX_UPSTREAM); the stock
+  Kiwix page stays available at /classic.
+- The Book Store browses library.kiwix.org and downloads chosen ZIM files
+  straight into ZIM_DIR, verifies their SHA-256 from the Kiwix metalink and
+  registers them in library.xml (kiwix-serve runs with --monitorLibrary).
+- Books can be renamed (display title only), downloaded, or removed, and
+  newer versions of installed books are fetched automatically.
+
+Only Kiwix's own servers and mirrors are ever contacted. Files are only
+deleted when you remove a book, or when an update replaces an older version.
+"""
+import hashlib
+import http.client
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ZIM_DIR = os.environ.get("ZIM_DIR", "/zims")
+LIBRARY = os.path.join(ZIM_DIR, "library.xml")
+DL_DIR = os.path.join(ZIM_DIR, ".downloads")
+UPSTREAM = os.environ.get("KIWIX_UPSTREAM", "kiwix:8080")
+CATALOG = "https://library.kiwix.org"
+PORT = int(os.environ.get("PORT", "8080"))
+UA = "nas-kiwix-library/1.0"
+# Where a .zim may be fetched from (catalogue metalinks and their mirrors).
+ALLOWED_META_HOSTS = {"lb.download.kiwix.org", "download.kiwix.org", "mirror.download.kiwix.org"}
+# Faster mirrors first; any other mirror from the metalink is used after these.
+PREFERRED = ["mirrors.dotsrc.org", "www.mirrorservice.org", "ftp.nluug.nl", "ftp.fau.de"]
+
+NS = {"a": "http://www.w3.org/2005/Atom"}
+ML = "{urn:ietf:params:xml:ns:metalink}"
+
+lib_lock = threading.Lock()
+jobs = {}  # filename -> dict
+jobs_lock = threading.Lock()
+
+
+def fetch(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+# ---------------------------------------------------------------- library.xml
+def library_books():
+    """Return set of zim basenames registered in library.xml."""
+    try:
+        root = ET.parse(LIBRARY).getroot()
+    except Exception:
+        return set()
+    return {os.path.basename(b.get("path", "")) for b in root.iter("book")}
+
+
+def manage_add(path):
+    with lib_lock:
+        subprocess.run(["kiwix-manage", LIBRARY, "add", path], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+def sync_library():
+    """Register any finished .zim in ZIM_DIR that library.xml doesn't know."""
+    os.makedirs(DL_DIR, exist_ok=True)
+    # forget books whose file was deleted from the folder by hand
+    try:
+        root = ET.parse(LIBRARY).getroot()
+        for b in root.iter("book"):
+            if not os.path.exists(os.path.join(ZIM_DIR, os.path.basename(b.get("path", "")))):
+                with lib_lock:
+                    subprocess.run(["kiwix-manage", LIBRARY, "remove", b.get("id")],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                print("unregistered missing", b.get("path"), flush=True)
+    except Exception:
+        pass
+    known = library_books()
+    for f in sorted(os.listdir(ZIM_DIR)):
+        if f.endswith(".zim") and f not in known:
+            try:
+                manage_add(os.path.join(ZIM_DIR, f))
+                print("registered", f, flush=True)
+            except subprocess.CalledProcessError as e:
+                print("could not register", f, e.stderr.decode(errors="ignore"), flush=True)
+    if not os.path.exists(LIBRARY):
+        with open(LIBRARY, "w") as fh:
+            fh.write('<library version="20110515"></library>\n')
+
+
+def on_nas():
+    return {f for f in os.listdir(ZIM_DIR) if f.endswith(".zim")}
+
+
+# ---- Library management: custom titles, remove, download to this device ----
+TITLES = os.path.join(ZIM_DIR, ".titles.json")   # keyed by base name, so a rename survives auto-updates
+
+
+def base_of(fname):
+    m = re.match(r"^(?P<base>.+)_(\d{4}-\d{2}[a-z]?)\.zim$", fname)
+    return m.group("base") if m else fname[:-4]
+
+
+def load_titles():
+    try:
+        return json.load(open(TITLES))
+    except Exception:
+        return {}
+
+
+def my_books():
+    """id -> {file, base, size, added, title} for every book on the NAS."""
+    out, titles = {}, load_titles()
+    try:
+        root = ET.parse(LIBRARY).getroot()
+    except Exception:
+        return out
+    for b in root.iter("book"):
+        f = os.path.basename(b.get("path", ""))
+        p = os.path.join(ZIM_DIR, f)
+        if not os.path.exists(p):
+            continue
+        st = os.stat(p)
+        out[b.get("id")] = {"file": f, "base": base_of(f), "size": st.st_size, "added": int(st.st_mtime),
+                            "title": titles.get(base_of(f), "")}
+    return out
+
+
+def book_by_id(bid):
+    b = my_books().get(bid)
+    if not b:
+        raise ValueError("That book is not on the NAS")
+    return b
+
+
+def rename_book(bid, title):
+    b = book_by_id(bid)
+    t = load_titles()
+    title = (title or "").strip()[:200]
+    if title:
+        t[b["base"]] = title
+    else:
+        t.pop(b["base"], None)
+    tmp = TITLES + ".tmp"
+    json.dump(t, open(tmp, "w"), indent=1)
+    os.replace(tmp, TITLES)
+
+
+def remove_book(bid):
+    b = book_by_id(bid)
+    path = os.path.join(ZIM_DIR, b["file"])
+    if os.path.dirname(os.path.realpath(path)) != os.path.realpath(ZIM_DIR) or not path.endswith(".zim"):
+        raise ValueError("Refusing to delete outside the library folder")
+    with lib_lock:
+        subprocess.run(["kiwix-manage", LIBRARY, "remove", bid], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    time.sleep(3)  # let kiwix-serve drop the book before the file goes
+    os.remove(path)
+    print("removed by user", b["file"], flush=True)
+
+
+# ---------------------------------------------------------------- catalogue
+_cache = {}
+SORTS = {
+    "newest": (lambda x: x["date"], True),
+    "largest": (lambda x: x["size"], True),
+    "smallest": (lambda x: x["size"], False),
+    "articles": (lambda x: int(x["articles"] or 0), True),
+    "title": (lambda x: x["title"].lower(), False),
+}
+
+
+def search(params):
+    sort = params.get("sort", "")
+    start, count = int(params.get("start", "0")), int(params.get("count", "40"))
+    q = {}
+    for k in ("q", "lang", "category"):
+        if params.get(k):
+            q[k] = params[k]
+    if sort not in SORTS:
+        q.update(count=count, start=start)
+        return _entries(q)
+    # Kiwix's catalogue can't sort, so fetch every match once (cached 10 min) and sort here.
+    key = tuple(sorted(q.items()))
+    hit = _cache.get(key)
+    if not hit or time.time() - hit[0] > 600:
+        hit = (time.time(), _entries({**q, "count": 100000, "start": 0})["items"])
+        _cache[key] = hit
+    keyf, rev = SORTS[sort]
+    items = sorted(hit[1], key=keyf, reverse=rev)
+    # refresh on-NAS / download status for the page being returned
+    have = on_nas()
+    with jobs_lock:
+        active = {k: v["state"] for k, v in jobs.items()}
+    page = [dict(x, status="on_nas" if x["file"] in have else active.get(x["file"], "")) for x in items[start:start + count]]
+    return {"total": len(items), "items": page}
+
+
+def _entries(q):
+    xml = fetch(CATALOG + "/catalog/v2/entries?" + urllib.parse.urlencode(q), timeout=90)
+    root = ET.fromstring(xml)
+    have = on_nas()
+    with jobs_lock:
+        active = {k: v["state"] for k, v in jobs.items()}
+    out = []
+    for e in root.findall("a:entry", NS):
+        acq = None
+        icon = None
+        for l in e.findall("a:link", NS):
+            if l.get("rel") == "http://opds-spec.org/acquisition/open-access":
+                acq = l
+            elif l.get("rel") == "http://opds-spec.org/image/thumbnail":
+                icon = l.get("href")
+        if acq is None:
+            continue
+        url = acq.get("href")
+        fname = os.path.basename(urllib.parse.urlparse(url).path).removesuffix(".meta4")
+        out.append({
+            "title": e.findtext("a:title", "", NS),
+            "summary": e.findtext("a:summary", "", NS),
+            "lang": e.findtext("a:language", "", NS),
+            "category": e.findtext("a:category", "", NS),
+            "flavour": e.findtext("a:flavour", "", NS),
+            "date": (e.findtext("a:updated", "", NS) or "")[:10],
+            "articles": e.findtext("a:articleCount", "", NS),
+            "size": int(acq.get("length") or 0),
+            "url": url,
+            "file": fname,
+            "icon": icon,
+            "status": "on_nas" if fname in have else active.get(fname, ""),
+        })
+    total = int(root.findtext("{http://www.w3.org/2005/Atom}totalResults") or len(out))
+    return {"total": total, "items": out}
+
+
+def lists():
+    def titles(path):
+        root = ET.fromstring(fetch(CATALOG + path))
+        res = []
+        for e in root.findall("a:entry", NS):
+            t = e.findtext("a:title", "", NS)
+            code = e.findtext("{http://purl.org/dc/terms/}language") or t
+            n = e.findtext("{http://purl.org/syndication/thread/1.0}count")
+            res.append({"code": code, "name": t, "count": n})
+        return res
+    return {"languages": titles("/catalog/v2/languages"),
+            "categories": titles("/catalog/v2/categories")}
+
+
+# ---------------------------------------------------------------- downloads
+def parse_meta4(url):
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https" or u.hostname not in ALLOWED_META_HOSTS or not u.path.startswith("/zim/") \
+            or not u.path.endswith(".zim.meta4"):
+        raise ValueError("not a Kiwix catalogue link")
+    root = ET.fromstring(fetch(url))
+    f = root.find(ML + "file")
+    name = f.get("name")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.zim", name or ""):
+        raise ValueError("bad file name")
+    size = int(f.findtext(ML + "size"))
+    sha = next((h.text for h in f.findall(ML + "hash") if h.get("type") == "sha-256"), None)
+    mirrors = [x.text.strip() for x in f.findall(ML + "url") if x.text and x.text.startswith("https://")]
+    rank = lambda m: next((i for i, p in enumerate(PREFERRED) if urllib.parse.urlparse(m).hostname == p), 99)
+    mirrors.sort(key=rank)
+    return name, size, sha, mirrors
+
+
+def set_job(name, **kw):
+    with jobs_lock:
+        jobs.setdefault(name, {}).update(kw)
+
+
+def download(name, size, sha, mirrors):
+    part = os.path.join(DL_DIR, name + ".part")
+    final = os.path.join(ZIM_DIR, name)
+    complete = False
+    try:
+        for m in mirrors:
+            have = os.path.getsize(part) if os.path.exists(part) else 0
+            if complete or (size and have >= size):
+                break
+            set_job(name, state="downloading", mirror=urllib.parse.urlparse(m).hostname)
+            try:
+                req = urllib.request.Request(m, headers={"User-Agent": UA, "Range": f"bytes={have}-"})
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    if have and r.status != 206:
+                        have = 0  # mirror ignored Range: start over
+                    with open(part, "ab" if have else "wb") as fh:
+                        last = time.time(); done_at_last = have
+                        while True:
+                            chunk = r.read(1 << 20)
+                            if not chunk:
+                                break
+                            fh.write(chunk); have += len(chunk)
+                            now = time.time()
+                            if now - last >= 2:
+                                set_job(name, done=have, speed=(have - done_at_last) / (now - last))
+                                last = now; done_at_last = have
+                set_job(name, done=have)
+                complete = size is None or have == size
+                if size is None:
+                    set_job(name, size=have)
+            except Exception as e:  # try next mirror, resuming
+                print("mirror failed", m, e, flush=True)
+                continue
+        if not os.path.exists(part) or (size and os.path.getsize(part) != size) or not (complete or size):
+            raise RuntimeError("download incomplete")
+        size = os.path.getsize(part)
+        set_job(name, state="verifying", speed=0)
+        if sha:
+            h = hashlib.sha256()
+            with open(part, "rb") as fh:
+                for chunk in iter(lambda: fh.read(8 << 20), b""):
+                    h.update(chunk)
+            if h.hexdigest() != sha:
+                os.remove(part)
+                raise RuntimeError("checksum mismatch, file removed")
+        else:
+            with open(part, "rb") as fh:
+                if fh.read(4) != b"ZIM\x04":
+                    os.remove(part)
+                    raise RuntimeError("that link is not a ZIM file, removed")
+        shutil.move(part, final)
+        manage_add(final)
+        set_job(name, state="done", done=size)
+    except Exception as e:
+        set_job(name, state="error", error=str(e))
+
+
+def resolve_direct(url):
+    """A pasted https://.../name.zim link. Kiwix files (any mirror) get the
+    official metalink so they are checksum-verified; other sites are fetched
+    as-is and only checked to be a real ZIM file."""
+    u = urllib.parse.urlparse(url.strip())
+    name = os.path.basename(urllib.parse.unquote(u.path))
+    if u.scheme != "https" or not u.hostname or not re.fullmatch(r"[A-Za-z0-9._-]+\.zim", name):
+        raise ValueError("paste an https:// link that ends in .zim")
+    if "/zim/" in u.path:
+        meta = "https://download.kiwix.org" + u.path[u.path.index("/zim/"):] + ".meta4"
+        try:
+            n, size, sha, mirrors = parse_meta4(meta)
+            if n == name:
+                return name, size, sha, mirrors + ([url] if url not in mirrors else [])
+        except Exception:
+            pass  # not a Kiwix file; fall through
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        size = int(r.headers.get("Content-Length") or 0) or None
+    return name, size, None, [url]
+
+
+def start_download(url, wait=False):
+    if url.strip().endswith(".meta4"):
+        name, size, sha, mirrors = parse_meta4(url)
+    else:
+        name, size, sha, mirrors = resolve_direct(url)
+    if not mirrors:
+        raise ValueError("no mirrors listed")
+    if os.path.exists(os.path.join(ZIM_DIR, name)):
+        return name, "already on NAS"
+    free = shutil.disk_usage(ZIM_DIR).free
+    if size and free < size * 1.05:
+        raise ValueError("not enough free space on the NAS")
+    with jobs_lock:
+        if jobs.get(name, {}).get("state") in ("queued", "downloading", "verifying"):
+            return name, "already downloading"
+        jobs[name] = {"state": "queued", "size": size or 0, "done": 0, "speed": 0, "error": ""}
+    if wait:
+        download(name, size, sha, mirrors)
+        return name, jobs.get(name, {}).get("state")
+    threading.Thread(target=download, args=(name, size, sha, mirrors), daemon=True).start()
+    return name, "started"
+
+
+# ---------------------------------------------------------------- auto-update
+STATE = os.path.join(ZIM_DIR, ".updater.json")
+UPDATE_EVERY = 7 * 24 * 3600
+VERSION_RE = re.compile(r"^(?P<base>.+)_(?P<ver>\d{4}-\d{2}[a-z]?)\.zim$")
+upd_lock = threading.Lock()
+upd = {"last_check": 0, "running": False, "log": []}
+
+
+def load_state():
+    try:
+        upd.update(json.load(open(STATE)))
+    except Exception:
+        pass
+    upd["running"] = False
+
+
+def save_state():
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump({k: v for k, v in upd.items() if k != "running"}, fh)
+    os.replace(tmp, STATE)
+
+
+def note(msg):
+    print("updater:", msg, flush=True)
+    upd["log"] = ([{"t": int(time.time()), "msg": msg}] + upd["log"])[:50]
+    save_state()
+
+
+def library_id(fname):
+    try:
+        root = ET.parse(LIBRARY).getroot()
+    except Exception:
+        return None
+    for b in root.iter("book"):
+        if os.path.basename(b.get("path", "")) == fname:
+            return b.get("id")
+    return None
+
+
+def run_update():
+    """Check every ZIM on the NAS against the catalogue; replace older ones."""
+    if not upd_lock.acquire(blocking=False):
+        return
+    upd["running"] = True
+    try:
+        latest = {}  # base name -> (file, meta4 url)
+        for x in _entries({"count": 100000, "start": 0})["items"]:
+            m = VERSION_RE.match(x["file"])
+            if m:
+                latest[m["base"]] = (x["file"], x["url"], m["ver"])
+        updated = 0
+        for f in sorted(on_nas()):
+            m = VERSION_RE.match(f)
+            if not m or m["base"] not in latest:
+                continue
+            new_file, url, new_ver = latest[m["base"]]
+            if new_ver <= m["ver"] or new_file == f:
+                continue
+            note(f"New version found: {new_file} (replacing {f})")
+            name, state = start_download(url, wait=True)
+            new_path = os.path.join(ZIM_DIR, new_file)
+            if not (os.path.exists(new_path) and library_id(new_file)):
+                note(f"Update of {f} failed ({jobs.get(new_file, {}).get('error') or state}); old version kept")
+                continue
+            # new version is verified and live: take the old one out of Kiwix, then delete it
+            old_id = library_id(f)
+            if old_id:
+                with lib_lock:
+                    subprocess.run(["kiwix-manage", LIBRARY, "remove", old_id], check=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(15)  # let kiwix-serve reload the library before the file disappears
+            os.remove(os.path.join(ZIM_DIR, f))
+            note(f"Updated {f} -> {new_file}; old version deleted")
+            updated += 1
+        upd["last_check"] = int(time.time())
+        note(f"Check finished: {updated} book(s) updated" if updated else "Check finished: everything is up to date")
+    except Exception as e:
+        note(f"Check failed: {e}")
+    finally:
+        upd["running"] = False
+        save_state()
+        upd_lock.release()
+
+
+def updater_loop():
+    time.sleep(120)
+    while True:
+        try:
+            sync_library()  # pick up files added or removed by hand
+        except Exception as e:
+            print("sync failed", e, flush=True)
+        if time.time() - upd.get("last_check", 0) >= UPDATE_EVERY:
+            run_update()
+        time.sleep(3600)
+
+
+# ---------------------------------------------------------------- HTTP
+BUTTON = ('<a href="/nas-library/" style="position:fixed;right:18px;bottom:18px;z-index:9999;'
+          'background:#2a7ae2;color:#fff;padding:12px 18px;border-radius:24px;font:600 15px sans-serif;'
+          'text-decoration:none;box-shadow:0 2px 10px rgba(0,0,0,.3)">&#8681; Get more from library.kiwix.org</a>')
+HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
+       "transfer-encoding", "upgrade", "content-length", "content-encoding"}
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def send_json(self, obj, code=200):
+        b = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers(); self.wfile.write(b)
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        p = dict(urllib.parse.parse_qsl(u.query))
+        try:
+            page = {"/": "home.html", "/index.html": "home.html",
+                    "/nas-library": "library.html", "/nas-library/": "library.html",
+                    "/nas-library/books.css": "books.css", "/nas-library/books.js": "books.js"}.get(u.path)
+            if page:
+                b = open(os.path.join(os.path.dirname(__file__), page), "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", {"css": "text/css", "js": "text/javascript"}.get(page.rsplit(".", 1)[1], "text/html") + "; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers(); return self.wfile.write(b)
+            if u.path == "/classic":
+                self.path = "/" + ("?" + u.query if u.query else "")
+            if u.path == "/nas-library/api/search":
+                return self.send_json(search(p))
+            if u.path == "/nas-library/api/lists":
+                return self.send_json(lists())
+            if u.path == "/nas-library/api/status":
+                with jobs_lock:
+                    return self.send_json({"jobs": jobs, "free": shutil.disk_usage(ZIM_DIR).free,
+                                           "updater": {**upd, "next_check": upd.get("last_check", 0) + UPDATE_EVERY}})
+            if u.path == "/nas-library/api/mybooks":
+                return self.send_json(my_books())
+            m = re.fullmatch(r"/nas-library/api/file/([0-9a-f-]+)", u.path)
+            if m:
+                b = book_by_id(m.group(1))
+                path = os.path.join(ZIM_DIR, b["file"])
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(b["size"]))
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % b["file"].replace('"', ""))
+                self.end_headers()
+                with open(path, "rb") as fh:
+                    try:
+                        shutil.copyfileobj(fh, self.wfile, 4 << 20)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+                return
+            if u.path.startswith("/nas-library/icon/"):
+                path = u.path[len("/nas-library/icon"):]
+                if not re.fullmatch(r"/catalog/v2/illustration/[0-9a-f-]+/", path):
+                    return self.send_error(404)
+                b = fetch(CATALOG + path + "?size=48")
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Cache-Control", "max-age=86400")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers(); return self.wfile.write(b)
+        except Exception as e:
+            return self.send_json({"error": str(e)}, 502)
+        return self.proxy("GET")
+
+    def do_HEAD(self):
+        return self.proxy("HEAD")
+
+    def do_POST(self):
+        if self.path == "/nas-library/api/check-updates":
+            threading.Thread(target=run_update, daemon=True).start()
+            return self.send_json({"message": "started"})
+        if self.path in ("/nas-library/api/rename", "/nas-library/api/remove"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                if self.path.endswith("rename"):
+                    rename_book(body.get("id", ""), body.get("title", ""))
+                else:
+                    remove_book(body.get("id", ""))
+                return self.send_json({"ok": True})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
+        if self.path == "/nas-library/api/download":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                url = json.loads(self.rfile.read(n) or b"{}").get("url", "")
+                name, msg = start_download(url)
+                return self.send_json({"file": name, "message": msg})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
+        return self.proxy("POST")
+
+    def proxy(self, method):
+        body = None
+        if method == "POST":
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n) if n else None
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP | {"host", "accept-encoding"}}
+        headers["Accept-Encoding"] = "identity"
+        conn = http.client.HTTPConnection(UPSTREAM, timeout=120)
+        try:
+            conn.request(method, self.path, body=body, headers=headers)
+            r = conn.getresponse()
+        except Exception:
+            self.send_error(502, "Kiwix is starting, try again in a moment")
+            return
+        path = urllib.parse.urlparse(self.path).path
+        ctype = r.getheader("Content-Type", "")
+        inject = method == "GET" and r.status == 200 and path in ("/", "/index.html") and "text/html" in ctype
+        self.send_response(r.status, r.reason)
+        for k, v in r.getheaders():
+            if k.lower() not in HOP:
+                self.send_header(k, v)
+        if inject:
+            data = r.read().replace(b"</body>", BUTTON.encode() + b"</body>", 1)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers(); self.wfile.write(data)
+        elif method == "HEAD":
+            if r.getheader("Content-Length"):
+                self.send_header("Content-Length", r.getheader("Content-Length"))
+            self.end_headers()
+        else:
+            length = r.getheader("Content-Length")
+            if length is not None:
+                self.send_header("Content-Length", length)
+                self.end_headers()
+                try:
+                    shutil.copyfileobj(r, self.wfile, 1 << 16)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                data = r.read()
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers(); self.wfile.write(data)
+        conn.close()
+
+
+if __name__ == "__main__":
+    sync_library()
+    load_state()
+    threading.Thread(target=updater_loop, daemon=True).start()
+    # leftover partial downloads from a restart can be resumed by clicking Download again
+    print(f"listening on {PORT}", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()

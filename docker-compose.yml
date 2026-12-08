@@ -1,0 +1,29 @@
+services:
+  # Front end on port 8080: Home / Search / Library / Book Store.
+  library:
+    build: ./app
+    container_name: kiwix-library
+    environment:
+      ZIM_DIR: /zims
+      KIWIX_UPSTREAM: kiwix:8080
+    volumes:
+      - ./zims:/zims          # change to the folder that holds your .zim files
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  # Official Kiwix reader. Not published; reached through the front end.
+  # Reloads library.xml by itself when a book is added or removed.
+  kiwix:
+    image: ghcr.io/kiwix/kiwix-tools:latest
+    container_name: kiwix
+    entrypoint: []
+    command:
+      - /bin/sh
+      - -c
+      - |
+        until [ -s /zims/library.xml ]; do echo "Waiting for library.xml..."; sleep 5; done
+        exec kiwix-serve --port 8080 --monitorLibrary --library /zims/library.xml
+    volumes:
+      - ./zims:/zims:ro
+    restart: unless-stopped
