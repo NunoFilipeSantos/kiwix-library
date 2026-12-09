@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Podcast Store</title>
+<link rel="stylesheet" href="/nas-library/books.css">
+<script src="/nas-library/books.js"></script>
+<style>
+  /* square podcast artwork */
+  .pc { display: block; cursor: pointer; min-width: 0; }
+  .art-sq { position: relative; aspect-ratio: 1; border-radius: 6px; overflow: hidden; box-shadow: var(--shadow); background: var(--band); transition: transform .2s ease; }
+  .art-sq img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .art-sq .ph { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font: 700 28px/1 var(--serif); padding: 10px; text-align: center; }
+  .pc:hover .art-sq { transform: translateY(-4px); }
+  .pc .t { font-size: 13px; font-weight: 600; margin-top: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc .s { font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pc .flag { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.6); color: #fff; font: 600 10px/1 -apple-system, sans-serif; padding: 4px 6px; border-radius: 6px; }
+  .shelf.sq { grid-auto-columns: 176px; align-items: start; }
+
+  /* Top Podcasts: 5 columns x 3 rows, filled column by column */
+  .top { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); grid-auto-flow: column; column-gap: 28px; }
+  .top .row { border-bottom: 1px solid var(--line); display: flex; }
+  .top .row .thumb { width: 54px; }
+  .top .row .thumb .art-sq { border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .top .row .rank { font: 400 22px/1 var(--serif); width: 30px; }
+  @media (max-width: 1500px) { .top { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(5, auto); } }
+  @media (max-width: 860px) { .top { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-flow: row; } }
+
+  /* Genres */
+  .gtiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 24px; }
+  .gtile { position: relative; aspect-ratio: 1.82; border-radius: 10px; overflow: hidden; padding: 18px 24px; display: flex; align-items: flex-end; cursor: pointer; }
+  .gtile b { font: 600 27px/1.05 -apple-system, "Helvetica Neue", sans-serif; position: relative; z-index: 1; opacity: .92; }
+  .gtile .g { position: absolute; right: 14px; top: -6px; font: 700 120px/1 var(--serif); }
+  .gtile:hover { filter: brightness(1.06); }
+  .glist { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 26px; }
+  .gl { display: flex; align-items: center; gap: 14px; background: var(--pill); border-radius: 10px; padding: 16px 18px; cursor: pointer; font-size: 15.5px; }
+  .gl .e { width: 26px; text-align: center; font-size: 20px; }
+  .gl::after { content: ""; margin-left: auto; width: 7px; height: 7px; border-right: 2px solid var(--sub); border-top: 2px solid var(--sub); transform: rotate(45deg); }
+  .gl:hover { background: var(--sel); }
+  @media (max-width: 1200px) { .gtiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 860px) { .gtiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .glist { grid-template-columns: 1fr; } .gtile b { font-size: 21px; } }
+
+  .banner .tile .big { font-size: 150px; }
+  .gridsq { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 34px 28px; }
+  .crumb { color: var(--accent); cursor: pointer; font-size: 14px; display: inline-block; margin-bottom: 10px; }
+  .tools { display: flex; gap: 10px; align-items: center; margin-top: 22px; }
+  .tools .field { flex: 1; max-width: 520px; }
+  #more[hidden] { display: none; }
+  #more { display: block; margin: 34px auto 0; }
+  .err { color: #ff453a; }
+
+  /* Detail sheet */
+  .sheetbg { position: fixed; inset: 0; z-index: 40; background: rgba(0,0,0,.42); backdrop-filter: blur(14px); display: flex; justify-content: center; overflow-y: auto; animation: fade .15s ease; }
+  .sheet { width: min(1000px, 94vw); margin: 34px 0; background: var(--bg); border-radius: 16px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.5); align-self: flex-start; animation: pop .18s ease; }
+  .sh-head { position: relative; padding: 70px 80px 34px; color: #fff; display: flex; gap: 34px; }
+  .sh-head .close { position: absolute; left: 14px; top: 14px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255,255,255,.2); cursor: pointer; font-size: 18px; color: #fff; }
+  .sh-head .close:hover { background: rgba(255,255,255,.32); }
+  .sh-head .cv { width: 230px; flex: none; }
+  .sh-head .cv .art-sq { box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+  .sh-head h3 { font: 700 34px/1.12 var(--serif); margin: 6px 0 8px; }
+  .sh-head .au { font-size: 15px; opacity: .92; }
+  .sh-head .gn { font-size: 14px; opacity: .8; margin-top: 8px; }
+  .box { margin-top: 22px; background: rgba(255,255,255,.14); border-radius: 12px; padding: 16px 18px; display: flex; gap: 18px; align-items: center; }
+  .box .info { flex: 1; font-size: 13.5px; line-height: 1.5; opacity: .95; }
+  .box .info b { font-size: 16px; display: block; }
+  .box .btns { display: grid; gap: 8px; width: 170px; flex: none; }
+  .wbtn { border: 0; border-radius: 999px; padding: 9px 14px; font: 700 14px/1 -apple-system, sans-serif; cursor: pointer; background: #fff; color: #1d1d1f; }
+  .wbtn.ghost { background: rgba(255,255,255,.2); color: #fff; }
+  .wbtn[disabled] { opacity: .65; cursor: default; }
+  .box select { border: 0; border-radius: 8px; padding: 6px 8px; font: 500 12.5px/1 -apple-system, sans-serif; background: rgba(255,255,255,.2); color: #fff; }
+  .box select option { color: #000; }
+  .prog { height: 4px; background: rgba(255,255,255,.25); border-radius: 2px; overflow: hidden; }
+  .prog i { display: block; height: 100%; background: #fff; }
+  .sh-body { padding: 26px 80px 46px; }
+  .sh-body h4 { font: 700 19px/1.2 var(--serif); margin: 22px 0 10px; }
+  .about { color: var(--text); font-size: 14.5px; line-height: 1.5; }
+  .about.clip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .about + .moreb { color: var(--accent); cursor: pointer; font-weight: 600; font-size: 14px; }
+  .eps .row { cursor: default; }
+  .eps .row .d { font-size: 11.5px; color: var(--sub); text-transform: uppercase; letter-spacing: .03em; }
+  .eps .play { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--pill); color: var(--accent); cursor: pointer; flex: none; font-size: 12px; }
+  hr.sep { border: 0; border-top: 1px solid var(--line); margin: 26px 0 0; }
+  @media (max-width: 860px) { .sh-head { flex-direction: column; padding: 60px 22px 24px; gap: 18px; } .sh-head .cv { width: 160px; } .sh-body { padding: 18px 22px 30px; } .box { flex-direction: column; align-items: stretch; } .box .btns { width: auto; } }
+
+  /* mini player */
+  #player { position: fixed; right: 18px; bottom: 18px; z-index: 70; width: 360px; background: rgba(246,246,248,.95); backdrop-filter: blur(20px); border: 1px solid var(--line);
+    border-radius: 14px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,.35); display: flex; gap: 10px; align-items: center; }
+  @media (prefers-color-scheme: dark) { #player { background: rgba(40,40,42,.95); } }
+  #player[hidden] { display: none; }
+  #player .art-sq { width: 44px; flex: none; border-radius: 5px; }
+  #player .tx { flex: 1; min-width: 0; font-size: 12.5px; }
+  #player .tx b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #player audio { width: 100%; height: 30px; margin-top: 4px; }
+  #player .x { border: 0; background: transparent; color: var(--sub); cursor: pointer; font-size: 16px; align-self: flex-start; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside id="side"></aside>
+  <main id="main"><div id="view"></div></main>
+</div>
+<div id="player" hidden></div>
+<script>
+const BANNERS = [
+  ['true-crime', 'Trending', 'The most-followed true crime shows.', 'True Crime', '#8e88cc', '#d8b47d', '“'],
+  ['comedy', 'Discover', 'Be inspired by shows that make you laugh.', 'Comedy', '#b07ac4', '#5b2a22', '”'],
+  ['history', 'Hot topic', 'Brand-new history episodes you won’t want to miss.', 'History', '#5a1f44', '#e0614b', '✦'],
+  ['fiction', 'Free', 'Audio drama and stories that cost nothing.', 'Fiction', '#5d8a98', '#16252b', '§'],
+  ['science', 'Learn', 'Curious minds, big questions.', 'Science', '#1f6a5e', '#f1d38a', '∑'],
+];
+const GTILES = [['society-and-culture', '#d1a93c', '#2d4f9e', '“'], ['education', '#2f56a0', '#d1a93c', '”'], ['true-crime', '#c94a43', '#1d1d1f', '✕'],
+  ['kids-and-family', '#7fae7a', '#2f4fa0', '☀'], ['religion-and-spirituality', '#bfa2c0', '#c23a3a', '♥']];
+const EMOJI = { arts: '🎨', business: '💼', comedy: '😄', education: '🎓', fiction: '📖', government: '🏛', 'health-and-fitness': '🏃', history: '🏺', 'kids-and-family': '🧸',
+  leisure: '🎲', music: '🎵', news: '📰', 'religion-and-spirituality': '🕊', science: '🔬', 'society-and-culture': '🌍', sports: '⚽', technology: '💻', 'true-crime': '🔎', 'tv-and-film': '🎬' };
+let CATS = [], jobs = {}, timer, view = { kind: 'home' };
+
+async function api(p, opt) { const r = await fetch('/nas-library/api/podcasts/' + p, opt); const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j; }
+const img = u => u ? '/nas-library/api/podcasts/img?' + new URLSearchParams({ u }) : '';
+const catName = s => (CATS.find(c => c.slug === s) || {}).name || titleCase(s);
+const fmtDur = s => { const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60); return h ? `${h} hr${h > 1 ? 's' : ''}, ${m} min` : `${m} min`; };
+const fmtDate = t => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+const stLabel = { on_nas: 'On Shelf', queued: 'Queued', downloading: 'Downloading…', building: 'Building…', done: 'On Shelf' };
+
+function art(x, big = false) {
+  const [a, c] = pal(x.slug || x.title);
+  const u = big ? (x.cover_big || x.cover) : x.cover;
+  return `<div class="art-sq" style="background:linear-gradient(160deg,${c},${a})">${u ? `<img src="${esc(img(u))}" alt="" loading="lazy" onerror="this.remove()">` : ''}
+    ${!u ? `<div class="ph">${esc(x.title)}</div>` : ''}${x.status && stLabel[x.status] ? `<span class="flag">${esc(stLabel[x.status])}</span>` : ''}</div>`;
+}
+const tile = x => `<div class="pc" data-slug="${esc(x.slug)}" title="${esc(x.title)}">${art(x, true)}<div class="t">${esc(x.title)}</div><div class="s">${esc(x.author)}</div></div>`;
+const topRow = (x, i) => `<div class="row pc" data-slug="${esc(x.slug)}"><div class="thumb">${art(x)}</div><div class="rank">${i + 1}</div>
+  <div class="body"><div class="t">${esc(x.title)}</div><div class="x">${esc(x.author)}</div></div></div>`;
+
+async function renderHome() {
+  view = { kind: 'home' };
+  $('#view').innerHTML = `<div class="page" style="padding-bottom:22px"><h1>Podcast Store</h1>
+      <div class="tools"><label class="field">${icon('search')}<input type="search" id="q" placeholder="Search podcasts on rss.com" autocomplete="off"></label></div></div>
+    <section class="band" style="padding-top:8px"><div class="banners">${BANNERS.map(([c, eye, hl, name, bg, fg, g]) => `<div class="banner" data-cat="${c}">
+      <div class="eye">${esc(eye)}</div><div class="hl">${esc(hl)}</div><div class="tile" style="background:${bg};color:${fg}"><span class="big">${g}</span><b style="color:#fff;opacity:.9">${esc(name)}</b></div></div>`).join('')}</div></section>
+    <section class="band alt"><div class="head"><h2>New &amp; Trending</h2><p class="subtitle">Fresh from the rss.com community.</p></div><div class="shelf sq" id="trend"><p class="empty">Loading…</p></div></section>
+    <section class="band"><div class="head"><h2>Top Podcasts</h2></div><div class="top ruled" id="top"></div></section>
+    <section class="band alt"><div class="head"><h2>Genres</h2></div><div class="gtiles" id="gtiles"></div><div class="glist" id="glist"></div></section>
+    <section class="band"><div class="panel" style="color:var(--sub);font-size:13px">Get turns a podcast into an offline library on your NAS: every episode with its notes and an audio player, readable in Kiwix like any book.
+      Podcasts come from the <a href="https://rss.com/community/" target="_blank" rel="noopener" style="color:var(--accent)">rss.com community</a>.</div></section>`;
+  bindSearch();
+  try {
+    const h = await api('home');
+    CATS = h.categories;
+    $('#trend').innerHTML = h.trending.map(tile).join('') || '<p class="empty">Nothing here right now.</p>';
+    $('#top').innerHTML = h.top.map(topRow).join('');
+    $('#gtiles').innerHTML = GTILES.map(([s, bg, fg, g]) => `<div class="gtile" data-cat="${s}" style="background:${bg}"><span class="g" style="color:${fg}">${g}</span><b style="color:#fff">${esc(catName(s))}</b></div>`).join('');
+    $('#glist').innerHTML = CATS.map(c => `<div class="gl" data-cat="${esc(c.slug)}"><span class="e">${EMOJI[c.slug] || '🎧'}</span>${esc(c.name)}</div>`).join('');
+  } catch (e) { $('#trend').innerHTML = `<p class="empty err">Could not reach rss.com: ${esc(e.message)}</p>`; }
+}
+
+async function renderList(kind, arg) {
+  view = { kind, arg, page: 1 };
+  const title = kind === 'cat' ? catName(arg) : `Results for “${arg}”`;
+  $('#view').innerHTML = `<div class="page"><span class="crumb" id="back">‹ Podcast Store</span><h1>${esc(title)}</h1>
+    <div class="tools"><label class="field">${icon('search')}<input type="search" id="q" placeholder="Search podcasts on rss.com" autocomplete="off" value="${kind === 'q' ? esc(arg) : ''}"></label></div></div>
+    <section class="band"><div class="gridsq" id="res"><p class="empty">Loading…</p></div><button class="pill accent" id="more" hidden>Show More</button></section>`;
+  bindSearch();
+  $('#main').scrollTop = 0;
+  await more(true);
+}
+async function more(first) {
+  try {
+    const r = view.kind === 'cat' ? await api('category?' + new URLSearchParams({ slug: view.arg, page: view.page })) : await api('search?' + new URLSearchParams({ q: view.arg }));
+    if (first) $('#res').innerHTML = '';
+    $('#res').insertAdjacentHTML('beforeend', r.items.map(tile).join('') || (first ? '<p class="empty">No podcasts found.</p>' : ''));
+    $('#more').hidden = view.kind !== 'cat' || r.items.length < 20;
+    view.page++;
+  } catch (e) { $('#res').innerHTML = `<p class="empty err">${esc(e.message)}</p>`; }
+}
+function bindSearch() {
+  const q = $('#q'); if (!q) return;
+  q.addEventListener('keydown', e => { if (e.key === 'Enter' && q.value.trim()) renderList('q', q.value.trim()); });
+}
+
+/* ---------- detail sheet ---------- */
+async function colorOf(url) {
+  return new Promise(res => {
+    if (!url) return res('#6b4a2a');
+    const im = new Image(); im.onload = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 24; const g = c.getContext('2d'); g.drawImage(im, 0, 0, 24, 24);
+        const d = g.getImageData(0, 0, 24, 24).data; let r = 0, gg = 0, b = 0, n = 0;
+        for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]); const w = 1 + (mx - mn) / 40; r += d[i] * w; gg += d[i + 1] * w; b += d[i + 2] * w; n += w; }
+        let [R, G, B] = [r / n, gg / n, b / n]; const L = 0.299 * R + 0.587 * G + 0.114 * B; const k = L > 120 ? 120 / L : 1;  // keep white text readable
+        res('#' + [R * k, G * k, B * k].map(v => Math.round(v * 0.85).toString(16).padStart(2, '0')).join(''));
+      } catch { res('#6b4a2a'); }
+    }; im.onerror = () => res('#6b4a2a'); im.src = img(url);
+  });
+}
+
+let sheet = null;
+async function openSheet(slug) {
+  const bg = document.createElement('div'); bg.className = 'sheetbg';
+  bg.innerHTML = `<div class="sheet"><div class="sh-head" style="background:#555"><button class="close" title="Close">✕</button><p style="opacity:.8">Loading…</p></div></div>`;
+  document.body.appendChild(bg); sheet = { slug, el: bg };
+  bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('.close')) closeSheet(); });
+  try {
+    const s = await api('show?' + new URLSearchParams({ slug }));
+    const color = await colorOf(s.cover);
+    sheet.data = s; sheet.color = color;
+    const cat = (s.categories || [])[0] || '';
+    const catSlug = (CATS.find(c => c.name.toLowerCase() === cat.toLowerCase()) || {}).slug || cat.toLowerCase().replace(/ & /g, '-and-').replace(/\s+/g, '-');
+    const opts = [10, 25, 50].filter(n => n < s.count).map(n => `<option value="${n}">Latest ${n} episodes</option>`).join('') + `<option value="0" selected>All ${s.count} episodes</option>`;
+    const sizeFor = n => !n ? s.size : s.episodes.slice(0, n).reduce((a, e) => a + e.size, 0);
+    bg.querySelector('.sheet').innerHTML = `
+      <div class="sh-head" style="background:${color}"><button class="close" title="Close">✕</button>
+        <div class="cv">${art(s, true)}</div>
+        <div style="flex:1;min-width:0"><h3>${esc(s.title)}</h3><div class="au">${esc(s.author)}</div><div class="gn">${esc((s.categories || []).join(' · '))}${s.explicit ? ' · Explicit' : ''}</div>
+          <div class="box"><div class="info"><b>Podcast</b>${fmtN(s.count)} episodes · ${esc(fmtDur(s.duration))}<br>Latest: ${esc(fmtDate(s.latest))}${s.size ? ' · ' + fmtB(s.size) + ' in total' : ''}<br>
+              <select id="lim">${opts}</select> <span id="limsz"></span></div>
+            <div class="btns"><button class="wbtn" id="get"></button><button class="wbtn ghost" id="prev">🎧 Preview</button><div class="prog" id="prog" hidden><i></i></div></div></div>
+        </div></div>
+      <div class="sh-body">
+        <h4>About</h4><div class="about clip" id="about">${esc(s.description)}</div><span class="moreb" id="moreb">More</span>
+        <hr class="sep"><h4>Episodes</h4><div class="eps">${s.episodes.slice(0, 10).map((e, i) => `<div class="row"><button class="play" data-ep="${i}" title="Play">▶</button>
+          <div class="body"><div class="d">${esc(fmtDate(e.date))}</div><div class="t">${esc(e.title)}</div><div class="x">${esc(e.summary)}</div></div><div class="x" style="flex:none">${esc(fmtDur(e.duration))}</div></div>`).join('')}</div>
+        ${catSlug ? `<hr class="sep"><h4>More in ${esc(cat)}</h4><div class="shelf sq" id="morecat"><p class="empty">Loading…</p></div>` : ''}
+      </div>`;
+    const limsz = () => { const n = +$('#lim').value, z = sizeFor(n); $('#limsz').textContent = z ? '≈ ' + fmtB(z) : ''; };
+    $('#lim').addEventListener('change', limsz); limsz();
+    $('#moreb').hidden = s.description.length < 260;
+    $('#moreb').addEventListener('click', () => { $('#about').classList.toggle('clip'); $('#moreb').textContent = $('#about').classList.contains('clip') ? 'More' : 'Less'; });
+    $('#prev').addEventListener('click', () => play(s, s.episodes[0]));
+    bg.querySelectorAll('.play').forEach(b => b.addEventListener('click', () => play(s, s.episodes[+b.dataset.ep])));
+    $('#get').addEventListener('click', getIt);
+    paintGet();
+    if (catSlug) api('category?' + new URLSearchParams({ slug: catSlug })).then(r => { const el = $('#morecat'); if (el) el.innerHTML = r.items.filter(x => x.slug !== slug).slice(0, 12).map(tile).join('') || '<p class="empty">Nothing else yet.</p>'; })
+      .catch(() => { const el = $('#morecat'); if (el) el.innerHTML = ''; });
+  } catch (e) { bg.querySelector('.sh-head').insertAdjacentHTML('beforeend', `<p class="err">${esc(e.message)}</p>`); }
+}
+function closeSheet() { if (sheet) sheet.el.remove(); sheet = null; }
+
+function jobFor(slug) { return Object.entries(jobs).filter(([k]) => k.startsWith(`podcast.rss.com_${slug}_`)).map(([, v]) => v).find(v => v.state !== 'done'); }
+function paintGet() {
+  if (!sheet || !sheet.data) return;
+  const b = $('#get'), p = $('#prog'), j = jobFor(sheet.slug), on = sheet.data.status === 'on_nas' || Object.entries(jobs).some(([k, v]) => k.startsWith(`podcast.rss.com_${sheet.slug}_`) && v.state === 'done');
+  if (j && ['queued', 'downloading', 'building'].includes(j.state)) {
+    const pct = j.size ? Math.floor(100 * (j.done || 0) / j.size) : 0;
+    b.disabled = true; b.textContent = j.state === 'building' ? `Building… ${pct}%` : j.state === 'queued' ? 'Queued' : `Downloading ${pct}%`;
+    p.hidden = false; p.firstElementChild.style.width = pct + '%'; return;
+  }
+  p.hidden = true;
+  if (j && j.state === 'error') { b.disabled = false; b.textContent = 'Retry'; b.title = j.error; return; }
+  b.disabled = false; b.title = ''; b.textContent = on ? 'Update' : 'Get';
+  $('#lim').disabled = false;
+}
+async function getIt() {
+  const s = sheet.data, lim = +$('#lim').value, n = lim || s.count;
+  const what = lim ? `the latest ${n} episodes` : `all ${n} episodes`;
+  if (!await ask(`Get “${s.title}”?`, `This downloads ${what} to the NAS and saves them as an offline library you can open in Kiwix.`, 'Get')) return;
+  $('#get').disabled = true; $('#get').textContent = 'Starting…';
+  try { await api('get', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: s.slug, limit: lim, color: sheet.color }) }); poll(); }
+  catch (e) { $('#get').disabled = false; $('#get').textContent = 'Get'; await ask('Could not start', e.message, 'OK', true); }
+}
+function ask(title, msg, ok, only) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'scrim'; d.style.zIndex = 80;
+    d.innerHTML = `<div class="alert"><h3>${esc(title)}</h3><p>${esc(msg)}</p><div class="btns"><button class="primary">${esc(ok)}</button>${only ? '' : '<button>Cancel</button>'}</div></div>`;
+    document.body.appendChild(d);
+    d.addEventListener('click', e => { const b = e.target.closest('button'); if (!b && e.target !== d) return; d.remove(); res(!!b && b.classList.contains('primary')); });
+  });
+}
+
+function play(s, e) {
+  if (!e) return;
+  const p = $('#player'); p.hidden = false;
+  p.innerHTML = `${art(s)}<div class="tx"><b>${esc(e.title)}</b><span style="color:var(--sub)">${esc(s.title)} · Preview from rss.com</span><audio controls autoplay src="${esc(e.url)}"></audio></div><button class="x" title="Close">✕</button>`;
+  p.querySelector('.x').onclick = () => { p.innerHTML = ''; p.hidden = true; };
+}
+
+async function poll() {
+  clearTimeout(timer);
+  try {
+    const r = await fetch('/nas-library/api/status').then(r => r.json());
+    jobs = Object.fromEntries(Object.entries(r.jobs || {}).filter(([k]) => k.startsWith('podcast.rss.com_')));
+    $('#side').innerHTML = sidebar('podcasts', [], `<div class="foot">${fmtB(r.free)} free on the NAS</div>`);
+    paintGet();
+    if (Object.values(jobs).some(j => ['queued', 'downloading', 'building'].includes(j.state))) timer = setTimeout(poll, 2000);
+  } catch { timer = setTimeout(poll, 5000); }
+}
+
+document.addEventListener('click', e => {
+  if (e.target.closest('.sheetbg')) return;
+  const c = e.target.closest('[data-cat]'); if (c) return renderList('cat', c.dataset.cat);
+  const p = e.target.closest('.pc[data-slug]'); if (p) return openSheet(p.dataset.slug);
+  if (e.target.closest('#back')) return renderHome();
+  if (e.target.closest('#more')) return more(false);
+});
+document.addEventListener('click', e => { const p = e.target.closest('.sheetbg .pc[data-slug]'); if (p) { closeSheet(); openSheet(p.dataset.slug); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheet && !document.querySelector('.scrim')) closeSheet(); });
+$('#side').innerHTML = sidebar('podcasts');
+renderHome(); poll();
+</script>
+</body>
+</html>

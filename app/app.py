@@ -11,8 +11,12 @@
 - Books can be renamed (display title only), downloaded, or removed, and
   newer versions of installed books are fetched automatically.
 
-Only Kiwix's own servers and mirrors are ever contacted. Files are only
-deleted when you remove a book, or when an update replaces an older version.
+- The Podcast Store browses the rss.com community directory and turns a
+  podcast into an offline ZIM (podcasts.py).
+
+The Book Store only contacts Kiwix's own servers and mirrors; the Podcast Store
+only contacts rss.com. Files are only deleted when you remove a book, or when
+an update or a rebuilt podcast replaces an older version.
 """
 import hashlib
 import http.client
@@ -27,6 +31,8 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import podcasts
 
 ZIM_DIR = os.environ.get("ZIM_DIR", "/zims")
 LIBRARY = os.path.join(ZIM_DIR, "library.xml")
@@ -479,6 +485,45 @@ def updater_loop():
         time.sleep(3600)
 
 
+# ---------------------------------------------------------------- podcasts
+def register_podcast(path, replaced=()):
+    """Add a freshly built podcast ZIM; retire older builds of the same show."""
+    manage_add(path)
+    for f in replaced:
+        old_id = library_id(f)
+        if old_id:
+            with lib_lock:
+                subprocess.run(["kiwix-manage", LIBRARY, "remove", old_id],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(15)  # let kiwix-serve reload before the old file goes
+        try:
+            os.remove(os.path.join(ZIM_DIR, f))
+            print("replaced podcast", f, flush=True)
+        except FileNotFoundError:
+            pass
+
+
+builder = podcasts.Builder(ZIM_DIR, DL_DIR, set_job, register_podcast)
+
+
+def podcast_status(slug):
+    """'on_nas' / job state / '' for one show."""
+    pre = f"podcast.rss.com_{slug}_"
+    if any(f.startswith(pre) for f in on_nas()):
+        st = "on_nas"
+    else:
+        st = ""
+    with jobs_lock:
+        for k, v in jobs.items():
+            if k.startswith(pre) and v.get("state") not in ("done",):
+                st = v.get("state", "") if v.get("state") != "error" or not st else st
+    return st
+
+
+def with_status(items):
+    return [dict(x, status=podcast_status(x["slug"])) for x in items]
+
+
 # ---------------------------------------------------------------- HTTP
 BUTTON = ('<a href="/nas-library/" style="position:fixed;right:18px;bottom:18px;z-index:9999;'
           'background:#2a7ae2;color:#fff;padding:12px 18px;border-radius:24px;font:600 15px sans-serif;'
@@ -506,6 +551,7 @@ class H(BaseHTTPRequestHandler):
         try:
             page = {"/": "home.html", "/index.html": "home.html",
                     "/nas-library": "library.html", "/nas-library/": "library.html",
+                    "/nas-library/podcasts": "podcasts.html", "/nas-library/podcasts/": "podcasts.html",
                     "/nas-library/books.css": "books.css", "/nas-library/books.js": "books.js"}.get(u.path)
             if page:
                 b = open(os.path.join(os.path.dirname(__file__), page), "rb").read()
@@ -526,6 +572,8 @@ class H(BaseHTTPRequestHandler):
                                            "updater": {**upd, "next_check": upd.get("last_check", 0) + UPDATE_EVERY}})
             if u.path == "/nas-library/api/mybooks":
                 return self.send_json(my_books())
+            if u.path.startswith("/nas-library/api/podcasts/"):
+                return self.podcast_get(u.path.rsplit("/", 1)[1], p)
             m = re.fullmatch(r"/nas-library/api/file/([0-9a-f-]+)", u.path)
             if m:
                 b = book_by_id(m.group(1))
@@ -555,6 +603,27 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"error": str(e)}, 502)
         return self.proxy("GET")
 
+    def podcast_get(self, what, p):
+        if what == "home":
+            h = podcasts.home()
+            return self.send_json(dict(h, trending=with_status(h["trending"]), top=with_status(h["top"])))
+        if what == "category":
+            return self.send_json({"items": with_status(podcasts.category(p.get("slug", ""), p.get("page", "1")))})
+        if what == "search":
+            return self.send_json({"items": with_status(podcasts.search(p.get("q", "")))})
+        if what == "show":
+            s = podcasts.show_public(p.get("slug", ""))
+            return self.send_json(dict(s, status=podcast_status(s["slug"])))
+        if what == "img":
+            url = p.get("u", "")
+            b = podcasts.image(url)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png" if b[:4] == b"\x89PNG" else "image/jpeg")
+            self.send_header("Cache-Control", "max-age=86400")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers(); return self.wfile.write(b)
+        return self.send_error(404)
+
     def do_HEAD(self):
         return self.proxy("HEAD")
 
@@ -571,6 +640,14 @@ class H(BaseHTTPRequestHandler):
                 else:
                     remove_book(body.get("id", ""))
                 return self.send_json({"ok": True})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
+        if self.path == "/nas-library/api/podcasts/get":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                name = builder.start(body.get("slug", ""), int(body.get("limit") or 0), body.get("color", ""))
+                return self.send_json({"file": name, "message": "started"})
             except Exception as e:
                 return self.send_json({"error": str(e)}, 400)
         if self.path == "/nas-library/api/download":

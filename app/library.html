@@ -61,7 +61,7 @@
 </div>
 <script>
 let start = 0, total = 0, timer;
-const label = { on_nas: 'On Shelf', done: 'On Shelf', queued: 'Queued', downloading: 'Loading…', verifying: 'Checking…', error: 'Retry' };
+const label = { on_nas: 'On Shelf', done: 'On Shelf', queued: 'Queued', downloading: 'Loading…', verifying: 'Checking…', building: 'Building…', error: 'Retry' };
 const BANNERS = [
   ['wikipedia', 'The essential', 'All of human knowledge, offline.', 'Wikipedia', '#3d6fb8', '#c9dbf5', '“'],
   ['stack_exchange', 'For builders', 'Every answer to every coding question.', 'Stack Exchange', '#4a1a75', '#c5e09b', '”'],
@@ -151,9 +151,9 @@ async function poll() {
     $('#jobs').innerHTML = rows.map(([f, j]) => {
       const pct = j.size ? Math.floor(100 * (j.done || 0) / j.size) : 0;
       const txt = j.state === 'downloading' ? `${pct}% · ${fmtB(j.done || 0)} of ${fmtB(j.size)} · ${fmtB(j.speed || 0)}/s${j.mirror ? ' from ' + esc(j.mirror) : ''}`
-        : j.state === 'verifying' ? 'Checking the file…' : j.state === 'done' ? 'Ready. It is on your Home shelf.'
+        : j.state === 'verifying' ? 'Checking the file…' : j.state === 'building' ? 'Building the podcast library…' : j.state === 'done' ? 'Ready. It is on your Home shelf.'
         : j.state === 'error' ? `<span class="err">${esc(j.error)}</span>` : 'Queued';
-      return `<div class="panel"><b>${esc(f)}</b><div class="meta2">${txt}</div>${['downloading', 'verifying'].includes(j.state) ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>`;
+      return `<div class="panel"><b>${esc(f)}</b><div class="meta2">${txt}</div>${['downloading', 'verifying', 'building'].includes(j.state) ? `<div class="bar"><i style="width:${pct}%"></i></div>` : ''}</div>`;
     }).join('');
     for (const [f, j] of rows) document.querySelectorAll(`[data-file="${CSS.escape(f)}"] button.dl`).forEach(btn => {
       btn.textContent = label[j.state] || 'Get'; btn.disabled = j.state !== 'error'; btn.classList.toggle('accent', j.state === 'error');
@@ -163,7 +163,7 @@ async function poll() {
       + `Every week each book on the NAS is compared with library.kiwix.org. Newer versions are downloaded and checked, and the old version is deleted once the new one is live.<br>Last check: ${esc(d(u.last_check))} · Next: ${esc(u.last_check ? d(u.next_check) : 'within the hour')}`
       + (u.log && u.log.length ? '<br>' + u.log.slice(0, 4).map(l => `${esc(new Date(l.t * 1000).toLocaleDateString())}: ${esc(l.msg)}`).join('<br>') : '');
     $('#checknow').disabled = !!u.running;
-    if (u.running || rows.some(([, j]) => ['queued', 'downloading', 'verifying'].includes(j.state))) timer = setTimeout(poll, 2000);
+    if (u.running || rows.some(([, j]) => ['queued', 'downloading', 'verifying', 'building'].includes(j.state))) timer = setTimeout(poll, 2000);
   } catch (e) { timer = setTimeout(poll, 5000); }
 }
 

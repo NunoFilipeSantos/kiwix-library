@@ -8,9 +8,10 @@ It runs next to the official `kiwix-serve` in Docker and adds:
 - **Search** across your books, with one-click full-text search inside any of them
 - **Library** grid with covers, sizes and a menu to **rename**, **download** or **remove** each book
 - **Book Store** that browses the whole [library.kiwix.org](https://library.kiwix.org) catalogue and downloads books straight to your server
+- **Podcast Store** that browses the [rss.com community](https://rss.com/community/) directory and turns any podcast into an offline book: every episode with its notes, artwork and an audio player, full-text searchable in Kiwix
 - **Automatic updates** that replace a book with its newer release once the new file is verified
 
-Everything is plain Python 3 and vanilla HTML/CSS/JS, with no build step and no third-party packages.
+Everything is plain Python 3 and vanilla HTML/CSS/JS, with no build step. The only third-party packages are [python-libzim](https://github.com/openzim/python-libzim) and Pillow, used to write podcast ZIM files.
 
 ![Home](docs/screenshots/home.png)
 
@@ -40,6 +41,7 @@ browser ──► kiwix-library :8080 ──► kiwix-serve :8080 (internal)
                  │
                  ├── /                  Home, Search, Library (home.html)
                  ├── /nas-library/      Book Store (library.html)
+                 ├── /nas-library/podcasts  Podcast Store (podcasts.html, podcasts.py)
                  ├── /classic           stock Kiwix home page
                  └── everything else    proxied to kiwix-serve (reading, search, OPDS)
 ```
@@ -50,6 +52,7 @@ browser ──► kiwix-library :8080 ──► kiwix-serve :8080 (internal)
 - **Remove** asks for confirmation, unregisters the book and deletes its file.
 - **Download** streams the `.zim` file to your computer.
 - The update check runs once a week, or on demand from **Book Store → Automatic Updates → Check Now**. The old version is deleted only after the new one is verified and live.
+- **Podcasts**: rss.com has no public directory API, so the Podcast Store reads its public community pages and each show's public RSS feed. **Get** downloads the latest 10, 25, 50 or all episodes (only from rss.com and the CDN it redirects audio to), then writes `podcast.rss.com_<show>_<YYYY-MM>.zim` with libzim: a show page, one page per episode with an `<audio>` player and notes, the cover, and a full-text index. Getting the same show again later builds a fresh file and replaces the old one once the new one is live. Episode notes are sanitised (no scripts, styles or remote images) before they go into the ZIM.
 - Files you add to or delete from the folder by hand are picked up within an hour.
 
 ## Configuration
@@ -64,7 +67,7 @@ Environment variables of the `library` service:
 
 ## Security
 
-There is no login. Anyone who can reach port 8080 can download, rename and delete books. Keep it on your home network, or put it behind a reverse proxy with authentication.
+There is no login. Anyone who can reach port 8080 can download, rename and delete books, and fetch podcasts. Keep it on your home network, or put it behind a reverse proxy with authentication.
 
 ## Credits
 

@@ -34,14 +34,16 @@ const ICONS = {
   books: '<path d="M2.5 4.5c2.6-.9 5.1-.6 7.5 1v11c-2.4-1.6-4.9-1.9-7.5-1z"/><path d="M17.5 4.5c-2.6-.9-5.1-.6-7.5 1v11c2.4-1.6 4.9-1.9 7.5-1z"/>',
   video: '<rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M8.5 7.8v4.4l3.8-2.2z"/>',
   list: '<path d="M4 6h12M4 10h12M4 14h12"/>',
+  podcast: '<path d="M10 2.5a5.5 5.5 0 00-5.5 5.5v1.5M10 2.5A5.5 5.5 0 0115.5 8v1.5"/><rect x="3" y="9.5" width="3.5" height="6" rx="1.2"/><rect x="13.5" y="9.5" width="3.5" height="6" rx="1.2"/>',
   classic: '<rect x="3" y="3" width="14" height="14" rx="3"/><path d="M7 7h6M7 10h6M7 13h3"/>',
 };
 const icon = n => `<svg viewBox="0 0 20 20">${ICONS[n]}</svg>`;
 
-// Sidebar shared by Home / Search / Library / Book Store
+// Sidebar shared by Home / Search / Library / Book Store / Podcast Store
 function sidebar(active, cats = [], extra = '') {
   const a = (href, ic, label, key, n) => `<a class="nav${active === key ? ' on' : ''}" href="${href}">${icon(ic)}${esc(label)}${n != null ? `<span class="n">${n}</span>` : ''}</a>`;
   return a('/#search', 'search', 'Search', 'search') + a('/#home', 'home', 'Home', 'home') + a('/nas-library/', 'store', 'Book Store', 'store')
+    + a('/nas-library/podcasts', 'podcast', 'Podcast Store', 'podcasts')
     + `<h6>Library</h6>` + a('/#all', 'all', 'All', 'all') + a('/#recent', 'recent', 'Recently Added', 'recent')
     + a('/#books', 'books', 'Books', 'books') + a('/#videos', 'video', 'Videos', 'videos')
     + (cats.length ? `<h6>Collections</h6>` + cats.map(([c, n]) => a('/#c/' + encodeURIComponent(c), 'list', c, 'c/' + c, n)).join('') : '')
