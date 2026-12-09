@@ -21,6 +21,10 @@ Everything is plain Python 3 and vanilla HTML/CSS/JS, with no build step. The on
 
 ![Book Store](docs/screenshots/store.png)
 
+| Podcast Store | Podcast details |
+| --- | --- |
+| ![Podcast Store](docs/screenshots/podcasts.png) | ![Podcast details](docs/screenshots/podcast-show.png) |
+
 ## Quick start
 
 You need Docker with Compose.
