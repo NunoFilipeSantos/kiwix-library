@@ -11,11 +11,11 @@
 - Books can be renamed (display title only), downloaded, or removed, and
   newer versions of installed books are fetched automatically.
 
-- The Podcast Store browses the rss.com community directory and turns a
-  podcast into an offline ZIM (podcasts.py).
+- The Podcast Store browses the rss.com community directory, or takes any
+  pasted RSS feed URL, and turns a podcast into an offline ZIM (podcasts.py).
 
 The Book Store only contacts Kiwix's own servers and mirrors; the Podcast Store
-only contacts rss.com. Files are only deleted when you remove a book, or when
+only contacts rss.com, plus the public hosts of any feed you paste. Files are only deleted when you remove a book, or when
 an update or a rebuilt podcast replaces an older version.
 """
 import hashlib
@@ -503,12 +503,13 @@ def register_podcast(path, replaced=()):
             pass
 
 
+podcasts.init(DL_DIR)
 builder = podcasts.Builder(ZIM_DIR, DL_DIR, set_job, register_podcast)
 
 
 def podcast_status(slug):
     """'on_nas' / job state / '' for one show."""
-    pre = f"podcast.rss.com_{slug}_"
+    pre = podcasts.zim_prefix(slug)
     if any(f.startswith(pre) for f in on_nas()):
         st = "on_nas"
     else:
@@ -606,7 +607,7 @@ class H(BaseHTTPRequestHandler):
     def podcast_get(self, what, p):
         if what == "home":
             h = podcasts.home()
-            return self.send_json(dict(h, trending=with_status(h["trending"]), top=with_status(h["top"])))
+            return self.send_json(dict(h, trending=with_status(h["trending"]), top=with_status(h["top"]), feeds=with_status(podcasts.feeds())))
         if what == "category":
             return self.send_json({"items": with_status(podcasts.category(p.get("slug", ""), p.get("page", "1")))})
         if what == "search":
@@ -642,6 +643,13 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             except Exception as e:
                 return self.send_json({"error": str(e)}, 400)
+        if self.path == "/nas-library/api/podcasts/feed":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+                return self.send_json({"slug": podcasts.add_feed(body.get("url", ""))})
+            except Exception as e:
+                return self.send_json({"error": f"Could not read that feed: {e}"}, 400)
         if self.path == "/nas-library/api/podcasts/get":
             try:
                 n = int(self.headers.get("Content-Length") or 0)

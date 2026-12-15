@@ -2,15 +2,23 @@
 into an offline ZIM (episode pages with an audio player) for kiwix-serve.
 
 rss.com has no public directory API, so the store reads its public community
-pages and each show's public RSS feed. Only rss.com hosts are contacted, plus
-the CDN rss.com itself redirects episode downloads to.
+pages and each show's public RSS feed. For directory shows only rss.com hosts are
+contacted, plus the CDN rss.com itself redirects episode downloads to.
+
+Any other podcast can be added by pasting its RSS feed URL into the search box.
+Those feeds, their covers and their episodes may live on any host, but only on
+public internet addresses: every hop (redirects included) is checked so the NAS
+never fetches something on the home network for a pasted URL.
 """
+import hashlib
 import html
 import io
 import json
 import os
 import re
 import shutil
+import socket
+import ipaddress
 import threading
 import time
 import urllib.parse
@@ -35,8 +43,14 @@ LANG3 = {"en": "eng", "pt": "por", "es": "spa", "fr": "fra", "de": "deu", "it": 
          "he": "heb", "hi": "hin", "id": "ind", "ko": "kor", "vi": "vie", "th": "tha", "ca": "cat", "ga": "gle",
          "cy": "cym", "bg": "bul", "hr": "hrv", "sk": "slk", "sl": "slv", "sr": "srp", "lt": "lit", "lv": "lav", "et": "est"}
 
+FEED_SLUG_RE = re.compile(r"feed-[0-9a-f]{12}")
+MAX_FEED = 50 << 20  # bytes; refuse bigger feeds
+
 _cache = {}
 _cache_lock = threading.Lock()
+_feeds = {}  # slug -> {"url", "title", "author", "cover"} for pasted RSS feeds
+_feeds_path = None
+_feeds_lock = threading.Lock()
 
 
 def allowed(url):
@@ -55,6 +69,124 @@ def get(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept-Language": "en"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
+
+
+# ---------------------------------------------------------------- any public feed
+def public_url(url):
+    """http(s) URL whose host resolves only to public internet addresses."""
+    u = urllib.parse.urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError, ValueError):
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if getattr(ip, "ipv4_mapped", None):
+            ip = ip.ipv4_mapped
+        if not ip.is_global:
+            return False
+    return bool(infos)
+
+
+class _PublicRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not public_url(newurl):
+            raise ValueError("the feed redirected to an address that is not on the public internet")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_public = urllib.request.build_opener(_PublicRedirects)
+
+
+def open_public(url, timeout=30):
+    if not public_url(url):
+        raise ValueError("only public internet addresses are allowed")
+    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept-Language": "en"})
+    return _public.open(req, timeout=timeout)
+
+
+def get_public(url, timeout=30, limit=MAX_FEED):
+    with open_public(url, timeout) as r:
+        b = r.read(limit + 1)
+    if len(b) > limit:
+        raise ValueError("that file is too large")
+    return b
+
+
+def is_feed(slug):
+    return bool(FEED_SLUG_RE.fullmatch(slug or ""))
+
+
+def init(store_dir):
+    """Load the list of pasted feeds kept next to the downloads."""
+    global _feeds_path
+    os.makedirs(store_dir, exist_ok=True)
+    _feeds_path = os.path.join(store_dir, "podcast-feeds.json")
+    try:
+        with open(_feeds_path) as fh:
+            data = json.load(fh)
+        _feeds.update({k: v for k, v in data.items() if is_feed(k) and isinstance(v, dict) and v.get("url")})
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print("could not read", _feeds_path, e, flush=True)
+
+
+def _save_feeds():
+    if not _feeds_path:
+        return
+    tmp = _feeds_path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(_feeds, fh, indent=1)
+    os.replace(tmp, _feeds_path)
+
+
+def normalize_feed_url(url):
+    url = (url or "").strip()
+    if url.lower().startswith("feed:"):
+        url = url[5:].lstrip("/")
+        url = url if re.match(r"(?i)https?://", url) else "https://" + url
+    if not re.match(r"(?i)https?://", url):
+        url = "https://" + url
+    u = urllib.parse.urlparse(url)
+    if not u.hostname or " " in url or len(url) > 2000:
+        raise ValueError("that does not look like a feed address")
+    return urllib.parse.urlunparse(u._replace(fragment=""))
+
+
+def add_feed(url):
+    """Check a pasted RSS feed, remember it, and return its slug."""
+    url = normalize_feed_url(url)
+    slug = "feed-" + hashlib.sha1(url.encode()).hexdigest()[:12]
+    with _cache_lock:
+        _cache.pop(("show", slug), None)
+    with _feeds_lock:
+        _feeds.setdefault(slug, {"url": url})
+    try:
+        s = show(slug)
+    except Exception:
+        with _feeds_lock:
+            if not _feeds[slug].get("title"):
+                _feeds.pop(slug, None)
+        raise
+    with _feeds_lock:
+        _feeds[slug] = {"url": url, "title": s["title"], "author": s["author"], "cover": s["cover"]}
+        _save_feeds()
+    return slug
+
+
+def feeds():
+    """Pasted feeds, for the store front."""
+    with _feeds_lock:
+        return [{"slug": k, "title": v.get("title") or v["url"], "author": v.get("author", ""), "cover": v.get("cover", ""),
+                 "cover_big": v.get("cover", "")} for k, v in reversed(list(_feeds.items()))]
+
+
+def _known_cover(url):
+    with _feeds_lock:
+        return any(v.get("cover") == url for v in _feeds.values())
 
 
 def cached(key, ttl, fn):
@@ -152,6 +284,13 @@ def _dur(s):
     return n
 
 
+def _int(s):
+    try:
+        return max(0, int(s or 0))
+    except ValueError:
+        return 0
+
+
 def _date(s):
     try:
         return int(parsedate_to_datetime(s).timestamp())
@@ -160,34 +299,51 @@ def _date(s):
 
 
 def show(slug):
-    if not SLUG_RE.fullmatch(slug or ""):
+    pasted = is_feed(slug)
+    if pasted:
+        with _feeds_lock:
+            feed_url = (_feeds.get(slug) or {}).get("url")
+        if not feed_url:
+            raise ValueError("unknown feed; paste its address again")
+    elif not SLUG_RE.fullmatch(slug or ""):
         raise ValueError("bad podcast")
+    else:
+        feed_url = FEED.format(slug=slug)
 
     def load():
-        ch = ET.fromstring(get(FEED.format(slug=slug), timeout=60)).find("channel")
+        raw = get_public(feed_url, timeout=60) if pasted else get(feed_url, timeout=60)
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            raise ValueError("that address is not an RSS feed")
+        ch = root.find("channel")
+        if ch is None:
+            raise ValueError("that address is not an RSS podcast feed")
         img = ch.find(ITUNES + "image")
         cover = img.get("href") if img is not None else (ch.findtext("image/url") or "")
+        cover = (cover or "").strip()
         cats = [c.get("text") for c in ch.findall(ITUNES + "category") if c.get("text")]
         eps = []
         for i, it in enumerate(ch.findall("item")):
             enc = it.find("enclosure")
-            if enc is None or not enc.get("url"):
+            if enc is None or not enc.get("url") or not (enc.get("type") or "audio/").startswith(("audio/", "video/mp4", "application/octet")):
                 continue
             eimg = it.find(ITUNES + "image")
             eps.append({
                 "n": i, "title": clean(it.findtext("title")), "date": _date(it.findtext("pubDate")),
-                "duration": _dur(it.findtext(ITUNES + "duration")), "size": int(enc.get("length") or 0),
-                "type": enc.get("type") or "audio/mpeg", "url": enc.get("url"),
+                "duration": _dur(it.findtext(ITUNES + "duration")), "size": _int(enc.get("length")),
+                "type": enc.get("type") or "audio/mpeg", "url": enc.get("url").strip(),
                 "html": it.findtext(CONTENT + "encoded") or it.findtext("description") or "",
                 "summary": clean(it.findtext(ITUNES + "summary") or it.findtext("description"))[:400],
                 "season": it.findtext(ITUNES + "season") or "", "episode": it.findtext(ITUNES + "episode") or "",
                 "image": eimg.get("href") if eimg is not None else "",
             })
         desc_html = ch.findtext(CONTENT + "encoded") or ch.findtext("description") or ""
+        host = (urllib.parse.urlparse(feed_url).hostname or "").removeprefix("www.")
         return {
-            "slug": slug, "title": clean(ch.findtext("title")), "author": clean(ch.findtext(ITUNES + "author")),
+            "slug": slug, "pasted": pasted, "feed": feed_url, "source": host if pasted else "rss.com", "prefix": zim_prefix(slug), "title": clean(ch.findtext("title")), "author": clean(ch.findtext(ITUNES + "author")),
             "description": clean(desc_html), "description_html": desc_html, "cover": cover, "categories": cats,
-            "language": (ch.findtext("language") or "en").split("-")[0].lower(), "link": ch.findtext("link") or f"{SITE}/podcasts/{slug}/",
+            "language": (ch.findtext("language") or "en").split("-")[0].lower(), "link": (ch.findtext("link") or "").strip() or (feed_url if pasted else f"{SITE}/podcasts/{slug}/"),
             "explicit": (ch.findtext(ITUNES + "explicit") or "").lower() in ("yes", "true"),
             "episodes": eps, "count": len(eps), "size": sum(e["size"] for e in eps),
             "duration": sum(e["duration"] for e in eps), "latest": max((e["date"] for e in eps), default=0),
@@ -203,7 +359,20 @@ def show_public(slug):
 
 def image(url):
     """Fetch a cover through the server (lets the page read its colours)."""
-    return cached(("img", url), 3600, lambda: get(url))
+    if allowed(url):
+        return cached(("img", url), 3600, lambda: get(url))
+    if _known_cover(url):
+        return cached(("img", url), 3600, lambda: get_public(url, limit=20 << 20))
+    raise ValueError("only podcast covers are fetched")
+
+
+def fetch_for(s, url, timeout=60):
+    """Fetch a file that belongs to a show, under that show's host rules."""
+    return get_public(url, timeout, limit=20 << 20) if s.get("pasted") else get(url, timeout)
+
+
+def url_ok(s, url):
+    return public_url(url) if s.get("pasted") else allowed(url)
 
 
 # ---------------------------------------------------------------- ZIM builder
@@ -259,8 +428,13 @@ def page(title, body, color="#444", root=""):
             f'<body style="--hd:{color}">{body}</body></html>').encode()
 
 
+def zim_prefix(slug):
+    """File name prefix shared by every build of one show."""
+    return f"podcast.{slug}_" if is_feed(slug) else f"podcast.rss.com_{slug}_"
+
+
 def zim_name(slug):
-    return f"podcast.rss.com_{slug}_{time.strftime('%Y-%m')}.zim"
+    return f"{zim_prefix(slug)}{time.strftime('%Y-%m')}.zim"
 
 
 def plan(slug, limit):
@@ -304,7 +478,7 @@ class Builder:
                 tmp = os.path.join(self.dl_dir, name + ".part")
                 self._write(s, eps, name, work, tmp, color)
                 final = os.path.join(self.zim_dir, name)
-                old = [f for f in os.listdir(self.zim_dir) if f.startswith(f"podcast.rss.com_{s['slug']}_") and f.endswith(".zim")]
+                old = [f for f in os.listdir(self.zim_dir) if f.startswith(zim_prefix(s["slug"])) and f.endswith(".zim")]
                 shutil.move(tmp, final)
                 self.register(final, replaced=[f for f in old if f != name])
                 shutil.rmtree(work, ignore_errors=True)
@@ -317,16 +491,17 @@ class Builder:
         done, last, last_done = 0, time.time(), 0
         self.set_job(name, state="downloading")
         for e in eps:
-            if not allowed(e["url"]):
-                raise ValueError("an episode is hosted outside rss.com; not downloaded")
+            if not url_ok(s, e["url"]):
+                raise ValueError(f"“{e['title']}” is not on a public address; not downloaded" if s.get("pasted")
+                                 else "an episode is hosted outside rss.com; not downloaded")
             path = os.path.join(work, f"{e['n']}.audio")
             if os.path.exists(path) and e["size"] and os.path.getsize(path) == e["size"]:
                 done += e["size"]; continue
             req = urllib.request.Request(e["url"], headers={"User-Agent": BROWSER_UA})
             for attempt in range(3):
                 try:
-                    with urllib.request.urlopen(req, timeout=60) as r, open(path, "wb") as fh:
-                        if not allowed_redirect(r.geturl()):
+                    with (open_public(e["url"], 60) if s.get("pasted") else urllib.request.urlopen(req, timeout=60)) as r, open(path, "wb") as fh:
+                        if not s.get("pasted") and not allowed_redirect(r.geturl()):
                             raise ValueError("an episode was redirected outside rss.com; not downloaded")
                         got = 0
                         while True:
@@ -348,9 +523,9 @@ class Builder:
                     time.sleep(3)
             self.set_job(name, done=done)
         for key, url in (("cover", s["cover"]),):
-            if url and allowed(url):
+            if url and url_ok(s, url):
                 try:
-                    open(os.path.join(work, key), "wb").write(get(url, timeout=60))
+                    open(os.path.join(work, key), "wb").write(fetch_for(s, url))
                 except Exception:
                     pass
 
@@ -379,9 +554,9 @@ class Builder:
         if os.path.exists(out):
             os.remove(out)
         with Creator(out).config_indexing(True, lang3).set_mainpath("index") as c:
-            meta = {"Name": f"podcast.rss.com_{s['slug']}", "Title": s["title"][:30] or s["slug"],
+            meta = {"Name": zim_prefix(s["slug"])[:-1], "Title": s["title"][:30] or s["slug"],
                     "Description": (s["description"] or s["title"])[:80], "LongDescription": s["description"][:4000],
-                    "Language": lang3, "Creator": s["author"] or "rss.com", "Publisher": "Kiwix Library (rss.com podcast)",
+                    "Language": lang3, "Creator": s["author"] or s["source"], "Publisher": f"Kiwix Library ({s['source']} podcast)",
                     "Date": time.strftime("%Y-%m-%d"), "Source": s["link"],
                     "Tags": ";".join(["_category:podcast", "podcast", "_videos:no", "_pictures:yes"] + [t.replace(";", "") for t in s["categories"]][:5]),
                     "Flavour": "podcast"}

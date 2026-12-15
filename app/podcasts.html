@@ -136,18 +136,21 @@ const topRow = (x, i) => `<div class="row pc" data-slug="${esc(x.slug)}"><div cl
 async function renderHome() {
   view = { kind: 'home' };
   $('#view').innerHTML = `<div class="page" style="padding-bottom:22px"><h1>Podcast Store</h1>
-      <div class="tools"><label class="field">${icon('search')}<input type="search" id="q" placeholder="Search podcasts on rss.com" autocomplete="off"></label></div></div>
+      <div class="tools"><label class="field">${icon('search')}<input type="search" id="q" placeholder="Search rss.com, or paste any RSS feed URL" autocomplete="off"></label></div></div>
     <section class="band" style="padding-top:8px"><div class="banners">${BANNERS.map(([c, eye, hl, name, bg, fg, g]) => `<div class="banner" data-cat="${c}">
       <div class="eye">${esc(eye)}</div><div class="hl">${esc(hl)}</div><div class="tile" style="background:${bg};color:${fg}"><span class="big">${g}</span><b style="color:#fff;opacity:.9">${esc(name)}</b></div></div>`).join('')}</div></section>
+    <section class="band" id="feedsband" hidden><div class="head"><h2>Your Feeds</h2><p class="subtitle">Podcasts you added by their RSS feed.</p></div><div class="shelf sq" id="feeds"></div></section>
     <section class="band alt"><div class="head"><h2>New &amp; Trending</h2><p class="subtitle">Fresh from the rss.com community.</p></div><div class="shelf sq" id="trend"><p class="empty">Loading…</p></div></section>
     <section class="band"><div class="head"><h2>Top Podcasts</h2></div><div class="top ruled" id="top"></div></section>
     <section class="band alt"><div class="head"><h2>Genres</h2></div><div class="gtiles" id="gtiles"></div><div class="glist" id="glist"></div></section>
     <section class="band"><div class="panel" style="color:var(--sub);font-size:13px">Get turns a podcast into an offline library on your NAS: every episode with its notes and an audio player, readable in Kiwix like any book.
-      Podcasts come from the <a href="https://rss.com/community/" target="_blank" rel="noopener" style="color:var(--accent)">rss.com community</a>.</div></section>`;
+      Podcasts come from the <a href="https://rss.com/community/" target="_blank" rel="noopener" style="color:var(--accent)">rss.com community</a>,
+      or paste any podcast's RSS feed address into the search box to get a show from anywhere.</div></section>`;
   bindSearch();
   try {
     const h = await api('home');
     CATS = h.categories;
+    if ((h.feeds || []).length) { $('#feedsband').hidden = false; $('#feeds').innerHTML = h.feeds.map(tile).join(''); }
     $('#trend').innerHTML = h.trending.map(tile).join('') || '<p class="empty">Nothing here right now.</p>';
     $('#top').innerHTML = h.top.map(topRow).join('');
     $('#gtiles').innerHTML = GTILES.map(([s, bg, fg, g]) => `<div class="gtile" data-cat="${s}" style="background:${bg}"><span class="g" style="color:${fg}">${g}</span><b style="color:#fff">${esc(catName(s))}</b></div>`).join('');
@@ -159,7 +162,7 @@ async function renderList(kind, arg) {
   view = { kind, arg, page: 1 };
   const title = kind === 'cat' ? catName(arg) : `Results for “${arg}”`;
   $('#view').innerHTML = `<div class="page"><span class="crumb" id="back">‹ Podcast Store</span><h1>${esc(title)}</h1>
-    <div class="tools"><label class="field">${icon('search')}<input type="search" id="q" placeholder="Search podcasts on rss.com" autocomplete="off" value="${kind === 'q' ? esc(arg) : ''}"></label></div></div>
+    <div class="tools"><label class="field">${icon('search')}<input type="search" id="q" placeholder="Search rss.com, or paste any RSS feed URL" autocomplete="off" value="${kind === 'q' ? esc(arg) : ''}"></label></div></div>
     <section class="band"><div class="gridsq" id="res"><p class="empty">Loading…</p></div><button class="pill accent" id="more" hidden>Show More</button></section>`;
   bindSearch();
   $('#main').scrollTop = 0;
@@ -176,7 +179,23 @@ async function more(first) {
 }
 function bindSearch() {
   const q = $('#q'); if (!q) return;
-  q.addEventListener('keydown', e => { if (e.key === 'Enter' && q.value.trim()) renderList('q', q.value.trim()); });
+  q.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || !q.value.trim()) return;
+    const v = q.value.trim();
+    if (isFeedUrl(v)) return openFeed(v, q);
+    renderList('q', v);
+  });
+}
+/* A pasted feed address: http(s)://…, feed://…, or host.tld/path */
+const isFeedUrl = v => /^(https?|feed):\/\//i.test(v) || /^[\w-]+(\.[\w-]+)+(:\d+)?\/\S*$/.test(v);
+async function openFeed(url, q) {
+  q.disabled = true; const was = q.placeholder; q.value = ''; q.placeholder = 'Reading feed…';
+  try {
+    const r = await api('feed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    openSheet(r.slug);
+    if (view.kind === 'home') renderHome();
+  } catch (e) { q.value = url; await ask('Could not add that feed', e.message, 'OK', true); }
+  finally { q.disabled = false; q.placeholder = was; }
 }
 
 /* ---------- detail sheet ---------- */
@@ -212,7 +231,7 @@ async function openSheet(slug) {
     bg.querySelector('.sheet').innerHTML = `
       <div class="sh-head" style="background:${color}"><button class="close" title="Close">✕</button>
         <div class="cv">${art(s, true)}</div>
-        <div style="flex:1;min-width:0"><h3>${esc(s.title)}</h3><div class="au">${esc(s.author)}</div><div class="gn">${esc((s.categories || []).join(' · '))}${s.explicit ? ' · Explicit' : ''}</div>
+        <div style="flex:1;min-width:0"><h3>${esc(s.title)}</h3><div class="au">${esc(s.author)}</div><div class="gn">${esc((s.categories || []).join(' · '))}${s.explicit ? ' · Explicit' : ''}${s.pasted ? ' · From ' + esc(s.source) : ''}</div>
           <div class="box"><div class="info"><b>Podcast</b>${fmtN(s.count)} episodes · ${esc(fmtDur(s.duration))}<br>Latest: ${esc(fmtDate(s.latest))}${s.size ? ' · ' + fmtB(s.size) + ' in total' : ''}<br>
               <select id="lim">${opts}</select> <span id="limsz"></span></div>
             <div class="btns"><button class="wbtn" id="get"></button><button class="wbtn ghost" id="prev">🎧 Preview</button><div class="prog" id="prog" hidden><i></i></div></div></div>
@@ -237,10 +256,11 @@ async function openSheet(slug) {
 }
 function closeSheet() { if (sheet) sheet.el.remove(); sheet = null; }
 
-function jobFor(slug) { return Object.entries(jobs).filter(([k]) => k.startsWith(`podcast.rss.com_${slug}_`)).map(([, v]) => v).find(v => v.state !== 'done'); }
+const prefixOf = slug => sheet && sheet.data && sheet.data.slug === slug ? sheet.data.prefix : `podcast.rss.com_${slug}_`;
+function jobFor(slug) { return Object.entries(jobs).filter(([k]) => k.startsWith(prefixOf(slug))).map(([, v]) => v).find(v => v.state !== 'done'); }
 function paintGet() {
   if (!sheet || !sheet.data) return;
-  const b = $('#get'), p = $('#prog'), j = jobFor(sheet.slug), on = sheet.data.status === 'on_nas' || Object.entries(jobs).some(([k, v]) => k.startsWith(`podcast.rss.com_${sheet.slug}_`) && v.state === 'done');
+  const b = $('#get'), p = $('#prog'), j = jobFor(sheet.slug), on = sheet.data.status === 'on_nas' || Object.entries(jobs).some(([k, v]) => k.startsWith(prefixOf(sheet.slug)) && v.state === 'done');
   if (j && ['queued', 'downloading', 'building'].includes(j.state)) {
     const pct = j.size ? Math.floor(100 * (j.done || 0) / j.size) : 0;
     b.disabled = true; b.textContent = j.state === 'building' ? `Building… ${pct}%` : j.state === 'queued' ? 'Queued' : `Downloading ${pct}%`;
@@ -271,7 +291,7 @@ function ask(title, msg, ok, only) {
 function play(s, e) {
   if (!e) return;
   const p = $('#player'); p.hidden = false;
-  p.innerHTML = `${art(s)}<div class="tx"><b>${esc(e.title)}</b><span style="color:var(--sub)">${esc(s.title)} · Preview from rss.com</span><audio controls autoplay src="${esc(e.url)}"></audio></div><button class="x" title="Close">✕</button>`;
+  p.innerHTML = `${art(s)}<div class="tx"><b>${esc(e.title)}</b><span style="color:var(--sub)">${esc(s.title)} · Preview from ${esc(s.source || 'rss.com')}</span><audio controls autoplay src="${esc(e.url)}"></audio></div><button class="x" title="Close">✕</button>`;
   p.querySelector('.x').onclick = () => { p.innerHTML = ''; p.hidden = true; };
 }
 
@@ -279,7 +299,7 @@ async function poll() {
   clearTimeout(timer);
   try {
     const r = await fetch('/nas-library/api/status').then(r => r.json());
-    jobs = Object.fromEntries(Object.entries(r.jobs || {}).filter(([k]) => k.startsWith('podcast.rss.com_')));
+    jobs = Object.fromEntries(Object.entries(r.jobs || {}).filter(([k]) => k.startsWith('podcast.')));
     $('#side').innerHTML = sidebar('podcasts', [], `<div class="foot">${fmtB(r.free)} free on the NAS</div>`);
     paintGet();
     if (Object.values(jobs).some(j => ['queued', 'downloading', 'building'].includes(j.state))) timer = setTimeout(poll, 2000);
