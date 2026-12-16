@@ -78,6 +78,20 @@ Environment variables of the `library` service:
 
 There is no login. Anyone who can reach port 8080 can download, rename and delete books, add EPUBs, and fetch podcasts. Keep it on your home network, or put it behind a reverse proxy with authentication.
 
+## Deploying with a prebuilt image
+
+Every push to `main` that touches `app/` starts the **Build image** workflow. It waits in the `nas-deploy` environment until the repo owner approves it in GitHub, then publishes `ghcr.io/nunofilipesantos/kiwix-library:latest` (and a tag for the commit).
+
+To use the prebuilt image, replace `build: ./app` in the `library` service with:
+
+```yaml
+    image: ghcr.io/nunofilipesantos/kiwix-library:latest
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+```
+
+[Watchtower](https://github.com/nicholas-fedor/watchtower), started with `WATCHTOWER_LABEL_ENABLE=true`, then pulls each approved image at its next run. To roll back, pin the `library` service to an earlier commit tag.
+
 ## Contributing
 
 Turn on the repo's pre-commit check once per clone:
