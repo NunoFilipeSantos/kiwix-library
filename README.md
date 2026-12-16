@@ -43,6 +43,49 @@ docker compose up -d --build
 
 Open <http://localhost:8080>. Any `.zim` files already in the folder are picked up on start. Get more from the **Book Store**.
 
+### Set it up with an AI agent
+
+You can also have a coding agent set it up for you, such as Claude Code, Codex or Cursor. Copy the prompt below into an agent that can run commands on the machine that should host the library, like your NAS, home server or computer.
+
+````text
+Set up Kiwix Library (https://github.com/NunoFilipeSantos/kiwix-library) on this machine from scratch.
+Kiwix Library is a Books-style web front end for kiwix-serve. It runs as two Docker containers defined in
+docker-compose.yml: "library" (the front end, built from ./app) and "kiwix" (the official kiwix-serve).
+
+Before you change anything, ask me:
+1. Which folder should hold the books (.zim files)? If I already have .zim files, use that folder.
+   Otherwise create a new one, e.g. ./zims inside the project.
+2. Which port should the library use? The default is 8080.
+3. Should it build the image locally (default), or use the prebuilt image
+   ghcr.io/nunofilipesantos/kiwix-library:latest (see "Deploying with a prebuilt image" in the README)?
+
+Then:
+- Check that Docker and Docker Compose v2 are installed and running (`docker compose version`).
+  If they are missing, tell me how to install them for this OS or NAS, and stop. Don't install
+  system packages without asking me.
+- Clone the repo, or pull it if it is already there, and read README.md and docker-compose.yml.
+- In docker-compose.yml, change only what my answers need: the two `./zims:/zims` volume lines
+  (keep `:ro` on the kiwix service) and the published port of the library service ("<port>:8080").
+  Leave the internal port 8080 and the other settings alone.
+- Make sure the books folder exists and the containers can write to it. The library service writes
+  library.xml, downloads and converted EPUBs there.
+- Run `docker compose up -d --build`. The build downloads zimwriterfs from download.openzim.org and
+  Python packages from PyPI, so it needs internet access.
+- Check that it works:
+  - `docker compose ps` shows both containers running.
+  - `docker logs kiwix-library` shows "listening on 8080".
+  - `curl -s http://localhost:<port>/ | head` returns the Home page.
+  - `curl -s "http://localhost:<port>/catalog/v2/entries?count=1"` returns XML, which means kiwix-serve answers.
+    It waits until library.xml exists, so give it a minute on first start.
+- If something fails, read the logs of both containers, fix the cause and try again. Don't delete or
+  move anything in the books folder.
+
+When you are done, tell me the URL to open (with this machine's LAN address), where the books are
+stored, and how to update later (`git pull && docker compose up -d --build`). Remind me that it has no
+login: keep it on the home network or put it behind a reverse proxy with authentication. Don't open the
+port to the internet.
+````
+
 ## How it works
 
 ```
