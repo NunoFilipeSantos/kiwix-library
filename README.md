@@ -26,6 +26,10 @@ Everything is plain Python 3 and vanilla HTML/CSS/JS, with no build step. The on
 | --- | --- |
 | ![Podcast Store](docs/screenshots/podcasts.png) | ![Podcast details](docs/screenshots/podcast-show.png) |
 
+| EPUB reader | Themes & Settings |
+| --- | --- |
+| ![EPUB reader](docs/screenshots/reader.png) | ![Reader themes and settings](docs/screenshots/reader-themes.png) |
+
 ## Quick start
 
 You need Docker with Compose.
