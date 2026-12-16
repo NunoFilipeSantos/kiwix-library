@@ -1,0 +1,12 @@
+#!/bin/sh
+# Refuses a commit that adds a private key or a private-network (LAN) IP address.
+# Turn on once per clone:  git config core.hooksPath .githooks
+# Bypass for a deliberate exception:  git commit --no-verify
+bad=$(git diff --cached -U0 --no-color -- . ':(exclude).githooks/pre-commit' |
+  grep -E '^\+[^+]' |
+  grep -nE -- '-----BEGIN [A-Z ]*PRIVATE KEY-----|(^|[^0-9.])(192\.168\.[0-9]{1,3}|10\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3})\.[0-9]{1,3}($|[^0-9.])')
+if [ -n "$bad" ]; then
+  echo "pre-commit: refusing to commit; the staged changes contain a private key or a LAN IP address:" >&2
+  echo "$bad" | cut -c1-160 >&2
+  exit 1
+fi

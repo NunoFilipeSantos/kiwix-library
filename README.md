@@ -78,6 +78,16 @@ Environment variables of the `library` service:
 
 There is no login. Anyone who can reach port 8080 can download, rename and delete books, add EPUBs, and fetch podcasts. Keep it on your home network, or put it behind a reverse proxy with authentication.
 
+## Contributing
+
+Turn on the repo's pre-commit check once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+It refuses a commit that adds a private key or a private-network (LAN) IP address. `.gitignore` also keeps keys, `.env` files, logs, backups, local compose overrides, `.zim`/`.epub` files and temp folders out of the repo.
+
 ## Credits
 
 Built on [kiwix-tools](https://github.com/kiwix/kiwix-tools) and the [Kiwix library](https://library.kiwix.org). Kiwix and the content it serves are made by their own authors under their own licenses. This project is not affiliated with Kiwix or Apple.

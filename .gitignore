@@ -3,3 +3,42 @@ __pycache__/
 .DS_Store
 ._*
 zims/
+
+# Keys and secrets: never commit these
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
+authorized_keys
+known_hosts
+
+# Logs and backups (e.g. from a NAS deploy)
+*.log
+bak-*/
+*.bak
+*.orig
+
+# Local overrides: keep your real compose file out of the repo
+docker-compose.override.yml
+docker-compose.local.yml
+
+# Books, test files and temp downloads
+*.zim
+*.epub
+.downloads/
+*.part
+*.tmp
+tmp/
+
+# Editors and tools
+.vscode/
+.idea/
+*.swp
+.venv/
+venv/
+.playwright-mcp/
