@@ -650,6 +650,14 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"slug": podcasts.add_feed(body.get("url", ""))})
             except Exception as e:
                 return self.send_json({"error": f"Could not read that feed: {e}"}, 400)
+        if self.path == "/nas-library/api/podcasts/feed/remove":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+                podcasts.remove_feed(body.get("slug", ""))
+                return self.send_json({"ok": True})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
         if self.path == "/nas-library/api/podcasts/get":
             try:
                 n = int(self.headers.get("Content-Length") or 0)

@@ -18,6 +18,8 @@
   .pc .s { font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pc .flag { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.6); color: #fff; font: 600 10px/1 -apple-system, sans-serif; padding: 4px 6px; border-radius: 6px; }
   .shelf.sq { grid-auto-columns: 176px; align-items: start; }
+  .feed-wrap { min-width: 0; }
+  .feed-wrap .foot { margin-top: 4px; }
 
   /* Top Podcasts: 5 columns x 3 rows, filled column by column */
   .top { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); grid-auto-flow: column; column-gap: 28px; }
@@ -130,6 +132,7 @@ function art(x, big = false) {
     ${!u ? `<div class="ph">${esc(x.title)}</div>` : ''}${x.status && stLabel[x.status] ? `<span class="flag">${esc(stLabel[x.status])}</span>` : ''}</div>`;
 }
 const tile = x => `<div class="pc" data-slug="${esc(x.slug)}" title="${esc(x.title)}">${art(x, true)}<div class="t">${esc(x.title)}</div><div class="s">${esc(x.author)}</div></div>`;
+const feedTile = x => `<div class="feed-wrap">${tile(x)}<div class="foot"><span class="sp"></span><button class="dots" data-feed="${esc(x.slug)}" title="More">•••</button></div></div>`;
 const topRow = (x, i) => `<div class="row pc" data-slug="${esc(x.slug)}"><div class="thumb">${art(x)}</div><div class="rank">${i + 1}</div>
   <div class="body"><div class="t">${esc(x.title)}</div><div class="x">${esc(x.author)}</div></div></div>`;
 
@@ -150,7 +153,8 @@ async function renderHome() {
   try {
     const h = await api('home');
     CATS = h.categories;
-    if ((h.feeds || []).length) { $('#feedsband').hidden = false; $('#feeds').innerHTML = h.feeds.map(tile).join(''); }
+    FEEDS = h.feeds || [];
+    if (FEEDS.length) { $('#feedsband').hidden = false; $('#feeds').innerHTML = h.feeds.map(feedTile).join(''); }
     $('#trend').innerHTML = h.trending.map(tile).join('') || '<p class="empty">Nothing here right now.</p>';
     $('#top').innerHTML = h.top.map(topRow).join('');
     $('#gtiles').innerHTML = GTILES.map(([s, bg, fg, g]) => `<div class="gtile" data-cat="${s}" style="background:${bg}"><span class="g" style="color:${fg}">${g}</span><b style="color:#fff">${esc(catName(s))}</b></div>`).join('');
@@ -287,6 +291,47 @@ function ask(title, msg, ok, only) {
     d.addEventListener('click', e => { const b = e.target.closest('button'); if (!b && e.target !== d) return; d.remove(); res(!!b && b.classList.contains('primary')); });
   });
 }
+
+// ---- ••• menu on Your Feeds: Remove… (same as books in the library) ----
+let FEEDS = [];
+function closeMenu() { document.querySelector('.menu')?.remove(); document.querySelectorAll('.dots.on').forEach(d => d.classList.remove('on')); }
+function openMenu(btn) {
+  closeMenu(); const f = FEEDS.find(x => x.slug === btn.dataset.feed); if (!f) return;
+  btn.classList.add('on');
+  const m = document.createElement('div'); m.className = 'menu';
+  m.innerHTML = '<button data-act="remove"><svg viewBox="0 0 16 16"><path d="M3 4h10M6 4V2.5h4V4M4.5 4l.7 9.5h5.6l.7-9.5"/></svg>Remove…</button>';
+  document.body.appendChild(m);
+  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w / 2 - 10)) + 'px';
+  m.style.top = (r.bottom + h + 6 > innerHeight ? r.top - h - 6 : r.bottom + 6) + 'px';
+  m.onclick = e => { if (!e.target.closest('[data-act]')) return; closeMenu(); removeFeed(f); };
+}
+function removeFeed(f) {
+  const d = document.createElement('div'); d.className = 'scrim';
+  d.innerHTML = `<div class="alert" role="alertdialog"><h3>Remove “${esc(f.title)}” from Your Feeds?</h3><p class="msg">It is no longer listed here. Episodes you already got stay in your library, and you can paste the feed again at any time.</p>
+    <div class="btns"><button class="danger" data-ok>Remove</button><button data-cancel>Cancel</button></div></div>`;
+  document.body.appendChild(d);
+  const close = () => { d.remove(); removeEventListener('keydown', key); };
+  const key = e => { if (e.key === 'Escape') close(); };
+  addEventListener('keydown', key);
+  d.onclick = async e => {
+    if (e.target === d || e.target.closest('[data-cancel]')) return close();
+    const ok = e.target.closest('[data-ok]'); if (!ok) return;
+    ok.disabled = true;
+    try {
+      await api('feed/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: f.slug }) });
+      close(); FEEDS = FEEDS.filter(x => x.slug !== f.slug);
+      document.querySelector(`.dots[data-feed="${CSS.escape(f.slug)}"]`)?.closest('.feed-wrap')?.remove();
+      if (!FEEDS.length && $('#feedsband')) $('#feedsband').hidden = true;
+    } catch (err) { ok.disabled = false; d.querySelector('.msg').textContent = err.message; }
+  };
+  d.querySelector('[data-ok]').focus();
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('.dots[data-feed]'); if (b) { e.preventDefault(); e.stopPropagation(); b.classList.contains('on') ? closeMenu() : openMenu(b); return; }
+  if (!e.target.closest('.menu')) closeMenu();
+}, true);
+addEventListener('scroll', closeMenu, true);
 
 function play(s, e) {
   if (!e) return;

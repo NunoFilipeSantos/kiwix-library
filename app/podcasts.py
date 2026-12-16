@@ -177,6 +177,18 @@ def add_feed(url):
     return slug
 
 
+def remove_feed(slug):
+    """Forget a pasted feed. ZIMs already made from it stay in the library."""
+    if not is_feed(slug):
+        raise ValueError("that is not one of your feeds")
+    with _feeds_lock:
+        if _feeds.pop(slug, None) is None:
+            raise ValueError("that feed is not in Your Feeds")
+        _save_feeds()
+    with _cache_lock:
+        _cache.pop(("show", slug), None)
+
+
 def feeds():
     """Pasted feeds, for the store front."""
     with _feeds_lock:
