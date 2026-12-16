@@ -25,7 +25,10 @@
   #more { display: block; margin: 34px auto 0; }
   #more[hidden] { display: none; }
   .tools { display: flex; gap: 10px; align-items: center; margin-top: 22px; }
-  .tools .field { flex: 1; max-width: 520px; }
+  .tools .field { flex: 1; max-width: 520px; transition: box-shadow .15s, background .15s; }
+  .tools .field.drop { background: rgba(47,116,224,.14); box-shadow: 0 0 0 2px #2f74e0; }
+  .tools .field.drop input::placeholder { color: #2f74e0; }
+  .hint { font-size: 12.5px; color: var(--sub); margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -34,8 +37,9 @@
   <main id="main">
     <div class="page" style="padding-bottom:26px"><h1>Book Store</h1>
       <div class="tools"><label class="field"><svg viewBox="0 0 20 20"><path d="M8.5 11.5l3-3M9 6.5l1.3-1.3a3 3 0 014.2 4.2L13.2 10.7M11 13.5l-1.3 1.3a3 3 0 01-4.2-4.2L6.8 9.3"/></svg>
-        <input type="url" id="link" placeholder="Paste a .zim link to download it to the NAS" autocomplete="off"></label>
-        <button class="pill solid" id="linkbtn">Get</button></div>
+        <input type="url" id="link" placeholder="Paste a .zim link, or drop an EPUB here" autocomplete="off"></label>
+        <button class="pill solid" id="linkbtn" title="Download the pasted .zim link. With the box empty, pick an EPUB to add.">Get</button></div>
+      <div class="hint">Leave the box empty and press Get to add an EPUB you own. It is converted on the NAS and appears in your library.</div>
     </div>
     <section class="band" style="padding-top:6px"><div class="banners" id="banners"></div></section>
     <section class="band alt"><div class="head"><h2 class="link" data-sort="newest">New &amp; Trending</h2><p class="subtitle">Recently published on library.kiwix.org.</p></div>
@@ -147,7 +151,7 @@ async function poll() {
   try {
     const s = await api('status');
     $('#side').innerHTML = sidebar('store', [], `<div class="foot">${fmtB(s.free)} free on the NAS</div>`);
-    const rows = Object.entries(s.jobs).sort();
+    const rows = Object.entries(s.jobs).filter(([, j]) => j.kind !== 'epub').sort();
     $('#jobs').innerHTML = rows.map(([f, j]) => {
       const pct = j.size ? Math.floor(100 * (j.done || 0) / j.size) : 0;
       const txt = j.state === 'downloading' ? `${pct}% · ${fmtB(j.done || 0)} of ${fmtB(j.size)} · ${fmtB(j.speed || 0)}/s${j.mirror ? ' from ' + esc(j.mirror) : ''}`
@@ -168,7 +172,7 @@ async function poll() {
 }
 
 $('#linkbtn').addEventListener('click', async () => {
-  const url = $('#link').value.trim(); if (!url) return;
+  const url = $('#link').value.trim(); if (!url) return pickEpub();
   const b = $('#linkbtn'); b.disabled = true; b.textContent = 'Starting…';
   try { const r = await api('download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }); $('#link').value = ''; b.textContent = r.message === 'started' ? 'Started' : r.message; poll(); }
   catch (e) { alert(e.message); }
@@ -181,6 +185,89 @@ $('#lang').addEventListener('change', () => { load(); shelves(); });
 $('#cat').addEventListener('change', () => load());
 $('#sort').addEventListener('change', () => load());
 $('#more').addEventListener('click', () => load(false));
+// ---- Add your own EPUBs: press Get with the box empty, or drop EPUB files on the box ----
+const STATES = { uploading: 'Uploading', queued: 'Waiting to convert…', converting: 'Converting…', building: 'Building the ZIM…', registering: 'Adding to your library…', done: 'Added', error: '' };
+let adds = [], addT;
+const adding = a => a.file && !['done', 'error'].includes(a.state);
+function pickEpub() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.epub,application/epub+zip'; i.multiple = true;
+  i.onchange = () => addFiles(i.files); i.click();
+}
+function addFiles(files) {
+  for (const f of files) {
+    if (/\.epub$/i.test(f.name)) upload(f);
+    else adds.push({ id: Math.random(), name: f.name, state: 'error', error: 'Only .epub files can be added here.' });
+  }
+  paintAdds();
+}
+function upload(f) {
+  const a = { id: Math.random(), name: f.name, pct: 0, state: 'uploading' }; adds.push(a);
+  const x = new XMLHttpRequest();
+  x.open('POST', '/nas-library/api/epub');
+  x.setRequestHeader('X-Filename', encodeURIComponent(f.name));
+  x.setRequestHeader('Content-Type', 'application/epub+zip');
+  x.upload.onprogress = e => { if (e.lengthComputable) { a.pct = e.loaded / e.total; paintAdds(); } };
+  x.onload = () => {
+    let j = {}; try { j = JSON.parse(x.responseText); } catch {}
+    if (x.status === 200) { Object.assign(a, { file: j.file, title: j.title, author: j.author, state: 'queued' }); pollAdds(); }
+    else Object.assign(a, { state: 'error', error: j.error || `Upload failed (${x.status})` });
+    paintAdds();
+  };
+  x.onerror = () => { Object.assign(a, { state: 'error', error: 'Upload failed. Is the NAS reachable?' }); paintAdds(); };
+  x.send(f);
+}
+async function pollAdds() {
+  clearTimeout(addT);
+  try {
+    const r = await fetch('/nas-library/api/status').then(r => r.json());
+    for (const a of adds.filter(adding)) {
+      if (a.state === 'registering') {
+        // done converting: wait until Kiwix serves the new book, then offer to open it
+        const href = '/content/' + encodeURIComponent(a.file.replace(/\.zim$/, '')) + '/index.html';
+        const ok = await fetch(href, { method: 'HEAD' }).then(r => r.ok).catch(() => false);
+        a.tries = (a.tries || 0) + 1;
+        if (ok) Object.assign(a, { state: 'done', href }); else if (a.tries > 20) a.state = 'done';
+        continue;
+      }
+      const j = (r.jobs || {})[a.file]; if (!j) continue;
+      if (j.state === 'done') a.state = 'registering'; else Object.assign(a, { state: j.state, error: j.error || '' });
+    }
+  } catch {}
+  paintAdds();
+  if (adds.some(adding)) addT = setTimeout(pollAdds, 1500);
+}
+function paintAdds() {
+  let el = $('#adds');
+  if (!adds.length) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'adds'; el.className = 'adds'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="h"><b>${adds.some(a => a.state === 'uploading' || adding(a)) ? 'Adding to your library' : 'Your EPUBs'}</b>
+    <button data-clear title="Close">✕</button></div>` + adds.map(a => {
+      const pct = a.state === 'uploading' ? Math.round((a.pct || 0) * 100) : null;
+      const line = a.state === 'error' ? `<span class="err">${esc(a.error)}</span>` : a.state === 'done'
+        ? (a.href ? `<a href="${esc(a.href)}">Open</a>` : 'Added. It is on your Home shelf.') : `${STATES[a.state] || esc(a.state)}${pct != null ? ' ' + pct + '%' : ''}`;
+      return `<div class="it"><div class="t">${esc(a.title || a.name)}</div><div class="s">${line}</div>
+        ${a.state !== 'done' && a.state !== 'error' ? `<div class="bar${pct == null ? ' spin' : ''}"><i style="width:${pct ?? 35}%"></i></div>` : ''}</div>`;
+    }).join('');
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#adds [data-clear]')) { adds = adds.filter(a => a.state === 'uploading' || adding(a)); paintAdds(); }
+});
+// drop EPUBs on the link box; anywhere else a dropped file is ignored instead of opening in the browser
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+const box = $('#link').closest('.field');
+let dragN = 0;
+box.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragN++; box.classList.add('drop'); });
+box.addEventListener('dragleave', e => { if (hasFiles(e) && --dragN <= 0) { dragN = 0; box.classList.remove('drop'); } });
+box.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+box.addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); e.stopPropagation(); dragN = 0; box.classList.remove('drop'); addFiles(e.dataTransfer.files); });
+addEventListener('dragover', e => { if (hasFiles(e) && !box.contains(e.target)) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
+addEventListener('drop', e => { if (hasFiles(e)) e.preventDefault(); });
+// pick up conversions that are still running (page reloaded, or started on another device)
+fetch('/nas-library/api/status').then(r => r.json()).then(r => {
+  for (const [file, j] of Object.entries(r.jobs || {}))
+    if (j.kind === 'epub' && !['done', 'error'].includes(j.state)) adds.push({ id: file, file, name: j.source || file, title: j.title, state: j.state });
+  if (adds.length) { paintAdds(); pollAdds(); }
+}).catch(() => {});
 $('#side').innerHTML = sidebar('store');
 banners();
 loadLists().then(() => { load(); shelves(); }); poll();
