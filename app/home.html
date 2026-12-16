@@ -35,9 +35,11 @@ async function load() {
       date: g('issued') || g('updated'), articles: +g('articleCount') || 0, flavour: g('flavour'),
       icon: links.find(l => (l.getAttribute('rel') || '').includes('thumbnail'))?.getAttribute('href') || '',
       href: links.find(l => l.getAttribute('type') === 'text/html')?.getAttribute('href') || '#',
-      video: tags.includes('_videos:yes'), id: g('id').replace('urn:uuid:', ''),
+      video: tags.includes('_videos:yes'), id: g('id').replace('urn:uuid:', ''), epub: tags.includes('epub'),
     };
-  }).map(b => { const m = mine[b.id] || {}; return { ...b, origTitle: b.title, title: m.title || b.title, file: m.file, size: m.size, added: m.added }; });
+  }).map(b => { const m = mine[b.id] || {}; return { ...b, origTitle: b.title, title: m.title || b.title, file: m.file, size: m.size, added: m.added }; })
+    // books made from your EPUBs open straight in the reader and show their real cover
+    .map(b => b.epub && b.href !== '#' ? { ...b, coverImg: b.href + '/cover.jpg', href: b.href + '/index.html' } : b);
   route();
 }
 
@@ -75,7 +77,7 @@ const shelfBand = (title, sub, list, link, alt) => `<section class="band${alt ? 
   <h2${link ? ` class="link" data-go="${esc(link)}"` : ''}>${esc(title)}</h2>${sub ? `<p class="subtitle">${esc(sub)}</p>` : ''}</div>
   <div class="shelf">${list.map(bookTile).join('')}</div></section>`;
 const sugg = (text, href, q) => `<a class="sugg" href="${esc(href)}"${q ? ` data-q="${esc(q)}"` : ''}>${icon('search')}<span>${esc(text)}</span></a>`;
-const fullText = (q, b) => '/search?pattern=' + encodeURIComponent(q) + (b ? '&books.name=' + encodeURIComponent(b.name) : '');
+const fullText = (q, b) => '/search?pattern=' + encodeURIComponent(q) + (b ? '&books.id=' + encodeURIComponent(b.id) : '');
 
 function cats() {
   const m = {}; books.forEach(b => m[cat(b)] = (m[cat(b)] || 0) + 1);
@@ -83,11 +85,11 @@ function cats() {
 }
 
 function viewHome() {
-  if (!books.length) return `<div class="page"><h1>Home</h1><p class="empty">No books yet. Open the <a href="/nas-library/" style="color:var(--accent)">Book Store</a> to get some.</p></div>`;
+  if (!books.length) return `<div class="page"><h1>Home</h1><p class="empty">No books yet. Open the <a href="/nas-library/" style="color:var(--accent)">Book Store</a> to get some, or drop an EPUB you own anywhere on this page.</p></div>`;
   const opened = store.get('kiwix_opened', []).map(o => ({ b: books.find(x => x.key === o.key), t: o.t })).filter(o => o.b);
   const cont = opened.length ? opened.slice(0, 10).map(o => contCard(o.b, ago(o.t)))
     : byDate(books).slice(0, 10).map(b => contCard(b, count(b) || 'New'));
-  let html = `<div class="page" style="padding-bottom:10px"><h1>Home</h1></div>
+  let html = `<div class="page" style="padding-bottom:10px;display:flex;align-items:center;gap:16px"><h1 style="flex:1">Home</h1><button class="pill accent" data-add>Add EPUB…</button></div>
     <section class="band alt"><div class="head"><h2>${opened.length ? 'Continue' : 'Start Reading'}</h2></div><div class="cont">${cont.join('')}</div></section>`;
   html += shelfBand('New & Trending', 'The newest books on your NAS.', byDate(books).slice(0, 14), 'recent', false);
   let alt = true;
@@ -132,7 +134,7 @@ function viewGrid(title, list, sub) {
 function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'home';
   const [r, ...rest] = h.split('/'); const arg = rest.join('/');
-  $('#side').innerHTML = sidebar(r === 'c' ? 'c/' + arg : r, cats());
+  $('#side').innerHTML = sidebar(r === 'c' ? 'c/' + arg : r, cats(), ADD_NAV);
   let html;
   if (r === 'search') html = viewSearch(arg);
   else if (r === 'all') html = viewGrid('All', byTitle(books));
@@ -203,7 +205,7 @@ function rename(b) {
   s.querySelector('[data-reset]')?.addEventListener('click', () => { s.querySelector('#newtitle').value = ''; s.querySelector('[data-ok]').click(); });
 }
 function remove(b) {
-  dialog(`<h3>Do you want to delete “${esc(b.title)}” from the NAS?</h3><p class="msg">The ${b.size ? fmtB(b.size) + ' ' : ''}file is deleted for every device. You can download it again from the Book Store.</p>
+  dialog(`<h3>Do you want to delete “${esc(b.title)}” from the NAS?</h3><p class="msg">The ${b.size ? fmtB(b.size) + ' ' : ''}file is deleted for every device. ${b.epub ? 'To get it back, add the EPUB again.' : 'You can download it again from the Book Store.'}</p>
     <div class="btns"><button class="danger" data-ok>Delete</button><button data-cancel>Cancel</button></div>`,
     async () => { await post('remove', { id: b.id }); books = books.filter(x => x.id !== b.id); route(); });
 }
@@ -213,7 +215,96 @@ document.addEventListener('click', e => {
 }, true);
 addEventListener('scroll', closeMenu, true);
 addEventListener('hashchange', route);
-$('#side').innerHTML = sidebar('home');
+
+// ---- Add your own EPUBs: upload to the NAS, convert to a ZIM there, then it shows up like any book ----
+const ADD_NAV = `<a class="nav" href="#" data-add>${icon('add')}Add EPUB…</a>`;
+const STATES = { uploading: 'Uploading', queued: 'Waiting to convert…', converting: 'Converting…', building: 'Building the ZIM…', registering: 'Adding to your library…', done: 'Added', error: '' };
+let adds = [], addT;
+function pickEpub() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.epub,application/epub+zip'; i.multiple = true;
+  i.onchange = () => addFiles(i.files); i.click();
+}
+function addFiles(files) {
+  for (const f of files) {
+    if (/\.epub$/i.test(f.name)) upload(f);
+    else adds.push({ id: Math.random(), name: f.name, state: 'error', error: 'Only .epub files can be added.' });
+  }
+  paintAdds();
+}
+function upload(f) {
+  const a = { id: Math.random(), name: f.name, pct: 0, state: 'uploading' }; adds.push(a);
+  const x = new XMLHttpRequest();
+  x.open('POST', '/nas-library/api/epub');
+  x.setRequestHeader('X-Filename', encodeURIComponent(f.name));
+  x.setRequestHeader('Content-Type', 'application/epub+zip');
+  x.upload.onprogress = e => { if (e.lengthComputable) { a.pct = e.loaded / e.total; paintAdds(); } };
+  x.onload = () => {
+    let j = {}; try { j = JSON.parse(x.responseText); } catch {}
+    if (x.status === 200) { Object.assign(a, { file: j.file, title: j.title, author: j.author, state: 'queued' }); pollAdds(); }
+    else Object.assign(a, { state: 'error', error: j.error || `Upload failed (${x.status})` });
+    paintAdds();
+  };
+  x.onerror = () => { Object.assign(a, { state: 'error', error: 'Upload failed. Is the NAS reachable?' }); paintAdds(); };
+  x.send(f);
+}
+const busy = a => a.file && !['done', 'error'].includes(a.state);
+async function pollAdds() {
+  clearTimeout(addT);
+  try {
+    const r = await fetch('/nas-library/api/status').then(r => r.json());
+    let reload = false;
+    for (const a of adds.filter(busy)) {
+      const j = (r.jobs || {})[a.file]; if (!j) continue;
+      if (j.state === 'done') { a.state = 'registering'; a.tries = (a.tries || 0) + 1; reload = true; }
+      else Object.assign(a, { state: j.state, error: j.error || '' });
+    }
+    if (reload) {
+      await load();
+      for (const a of adds.filter(a => a.state === 'registering')) {
+        const b = books.find(b => b.file === a.file);
+        if (b) Object.assign(a, { state: 'done', href: b.href, title: b.title });
+        else if (a.tries > 20) Object.assign(a, { state: 'done' });
+      }
+    }
+  } catch {}
+  paintAdds();
+  if (adds.some(busy)) addT = setTimeout(pollAdds, 1500);
+}
+function paintAdds() {
+  let el = $('#adds');
+  if (!adds.length) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'adds'; el.className = 'adds'; document.body.appendChild(el); }
+  el.innerHTML = `<div class="h"><b>${adds.some(a => a.state === 'uploading' || busy(a)) ? 'Adding to your library' : 'Your EPUBs'}</b>
+    <button data-clear title="Close">✕</button></div>` + adds.map(a => {
+      const pct = a.state === 'uploading' ? Math.round((a.pct || 0) * 100) : null;
+      const line = a.state === 'error' ? `<span class="err">${esc(a.error)}</span>` : a.state === 'done'
+        ? (a.href ? `<a href="${esc(a.href)}">Open</a>` : 'Added') : `${STATES[a.state] || esc(a.state)}${pct != null ? ' ' + pct + '%' : ''}`;
+      return `<div class="it"><div class="t">${esc(a.title || a.name)}</div><div class="s">${line}</div>
+        ${a.state !== 'done' && a.state !== 'error' ? `<div class="bar${pct == null ? ' spin' : ''}"><i style="width:${pct ?? 35}%"></i></div>` : ''}</div>`;
+    }).join('');
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-add]')) { e.preventDefault(); pickEpub(); return; }
+  if (e.target.closest('#adds [data-clear]')) { adds = adds.filter(a => a.state === 'uploading' || busy(a)); paintAdds(); }
+});
+// drag EPUBs from the desktop onto the page
+let dragN = 0;
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+addEventListener('dragenter', e => {
+  if (!hasFiles(e)) return; e.preventDefault();
+  if (dragN++ === 0) { const d = document.createElement('div'); d.id = 'drop';
+    d.innerHTML = '<div><b>Drop EPUB files to add them</b><span>They are converted on the NAS and appear in your library.</span></div>'; document.body.appendChild(d); }
+});
+addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+addEventListener('dragleave', e => { if (hasFiles(e) && --dragN <= 0) { dragN = 0; $('#drop')?.remove(); } });
+addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); dragN = 0; $('#drop')?.remove(); addFiles(e.dataTransfer.files); });
+// pick up conversions that are still running (page reloaded, or started on another device)
+fetch('/nas-library/api/status').then(r => r.json()).then(r => {
+  for (const [file, j] of Object.entries(r.jobs || {}))
+    if (j.kind === 'epub' && !['done', 'error'].includes(j.state)) adds.push({ id: file, file, name: j.source || file, title: j.title, state: j.state });
+  if (adds.length) { paintAdds(); pollAdds(); }
+}).catch(() => {});
+$('#side').innerHTML = sidebar('home', [], ADD_NAV);
 load().catch(() => { $('#view').innerHTML = '<div class="page"><h1>Home</h1><p class="empty">Kiwix is starting. Reload in a moment.</p></div>'; });
 </script>
 </body>

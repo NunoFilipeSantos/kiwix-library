@@ -56,6 +56,8 @@ h2.link::after { content: ""; width: 7px; height: 7px; border-right: 2px solid v
 .book:hover .cover { transform: translateY(-4px); }
 .cover::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 8px; background: linear-gradient(90deg, rgba(0,0,0,.25), rgba(255,255,255,.14) 60%, rgba(0,0,0,0)); z-index: 2; }
 .cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 45%, rgba(0,0,0,.14)); pointer-events: none; z-index: 2; }
+.cover.img { padding: 0 !important; background: #ddd; }
+.cover.img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .cover .pub { font-size: 9px; letter-spacing: .16em; text-transform: uppercase; opacity: .85; line-height: 1.3; }
 .cover .art { flex: 1; display: grid; place-items: center; }
 .cover .art span { width: 62px; height: 62px; border-radius: 50%; background: rgba(255,255,255,.95); display: grid; place-items: center; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
@@ -200,3 +202,21 @@ h2.link::after { content: ""; width: 7px; height: 7px; border-right: 2px solid v
 .alert .btns button.danger { background: rgba(255,59,48,.22); color: #ff453a; font-weight: 600; }
 .alert .btns button.primary { background: #2f74e0; color: #fff; font-weight: 600; }
 .alert .btns button[disabled] { opacity: .5; }
+
+/* Adding your own EPUBs */
+.adds { position: fixed; right: 18px; bottom: 18px; z-index: 55; width: 300px; max-height: 60vh; overflow: auto; background: rgba(246,246,248,.94);
+  backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 34px rgba(0,0,0,.28); padding: 10px 12px; font-size: 13px; }
+@media (prefers-color-scheme: dark) { .adds { background: rgba(40,40,42,.94); } }
+.adds .h { display: flex; align-items: center; margin-bottom: 4px; } .adds .h b { flex: 1; }
+.adds .h button { border: 0; background: transparent; color: var(--sub); cursor: pointer; font-size: 13px; }
+.adds .it { padding: 7px 0; } .adds .it + .it { border-top: 1px solid var(--line); }
+.adds .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adds .s { color: var(--sub); font-size: 12px; margin-top: 2px; } .adds .s a { color: #2f74e0; font-weight: 600; }
+.adds .err { color: #e5453b; }
+.adds .bar { height: 4px; border-radius: 2px; background: var(--line); margin-top: 6px; overflow: hidden; }
+.adds .bar i { display: block; height: 100%; background: #2f74e0; border-radius: 2px; transition: width .2s; }
+.adds .bar.spin i { animation: slide 1.2s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+#drop { position: fixed; inset: 0; z-index: 70; background: rgba(47,116,224,.16); display: grid; place-items: center; pointer-events: none; }
+#drop div { border: 2.5px dashed #2f74e0; border-radius: 22px; padding: 46px 60px; background: var(--bg); text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+#drop b { display: block; font: 700 22px/1.2 var(--serif); margin-bottom: 6px; } #drop span { color: var(--sub); }

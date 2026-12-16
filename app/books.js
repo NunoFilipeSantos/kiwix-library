@@ -15,6 +15,9 @@ const titleCase = s => { s = String(s || '').replace(/[-_]/g, ' ').trim(); retur
 
 // b: {key, title, author, category, flavour, icon}
 function cover(b, badge = true) {
+  // books made from an EPUB show their real cover (falls back to the drawn one if it fails to load)
+  if (b.coverImg) return `<div class="cover img"><img src="${esc(b.coverImg)}" alt="" loading="lazy"
+    onerror="this.parentNode.outerHTML=cover(Object.assign(JSON.parse(this.dataset.b),{coverImg:''}),${badge})" data-b="${esc(JSON.stringify({ key: b.key, title: b.title, author: b.author, category: b.category, icon: b.icon }))}"></div>`;
   const [a, c] = pal(b.key), style = ['s-a', 's-c', 's-a', 's-b', 's-a', 's-c', 's-a', 's-c'][hash(b.key + '!') % 8];
   const bg = style === 's-c' ? `background:${c}` : `background:linear-gradient(165deg, ${c}, ${a})`;
   return `<div class="cover ${style}" style="${bg}">
@@ -35,6 +38,7 @@ const ICONS = {
   video: '<rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M8.5 7.8v4.4l3.8-2.2z"/>',
   list: '<path d="M4 6h12M4 10h12M4 14h12"/>',
   podcast: '<path d="M10 2.5a5.5 5.5 0 00-5.5 5.5v1.5M10 2.5A5.5 5.5 0 0115.5 8v1.5"/><rect x="3" y="9.5" width="3.5" height="6" rx="1.2"/><rect x="13.5" y="9.5" width="3.5" height="6" rx="1.2"/>',
+  add: '<circle cx="10" cy="10" r="7.5"/><path d="M10 6.5v7M6.5 10h7"/>',
   classic: '<rect x="3" y="3" width="14" height="14" rx="3"/><path d="M7 7h6M7 10h6M7 13h3"/>',
 };
 const icon = n => `<svg viewBox="0 0 20 20">${ICONS[n]}</svg>`;

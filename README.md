@@ -9,9 +9,10 @@ It runs next to the official `kiwix-serve` in Docker and adds:
 - **Library** grid with covers, sizes and a menu to **rename**, **download** or **remove** each book
 - **Book Store** that browses the whole [library.kiwix.org](https://library.kiwix.org) catalogue and downloads books straight to your server
 - **Podcast Store** that browses the [rss.com community](https://rss.com/community/) directory and turns any podcast into an offline book (or paste any podcast's RSS feed URL): every episode with its notes, artwork and an audio player, full-text searchable in Kiwix
+- **Your own EPUBs**: drop an EPUB you own on the Library page and it is converted on the server into a ZIM with [zimwriterfs](https://github.com/openzim/zim-tools), then opens in a Books-style reader: page turns, two-page spreads, themes (Original, Quiet, Paper, Bold, Calm, Focus) with light and dark versions, text size, fonts, spacing and margins, contents, bookmarks and search
 - **Automatic updates** that replace a book with its newer release once the new file is verified
 
-Everything is plain Python 3 and vanilla HTML/CSS/JS, with no build step. The only third-party packages are [python-libzim](https://github.com/openzim/python-libzim) and Pillow, used to write podcast ZIM files.
+Everything is plain Python 3 and vanilla HTML/CSS/JS, with no build step. The only third-party packages are [python-libzim](https://github.com/openzim/python-libzim) and Pillow, used to write podcast ZIM files, plus the `zimwriterfs` binary from [zim-tools](https://github.com/openzim/zim-tools) for EPUBs (the Docker image downloads it).
 
 ![Home](docs/screenshots/home.png)
 
@@ -46,6 +47,7 @@ browser ──► kiwix-library :8080 ──► kiwix-serve :8080 (internal)
                  ├── /                  Home, Search, Library (home.html)
                  ├── /nas-library/      Book Store (library.html)
                  ├── /nas-library/podcasts  Podcast Store (podcasts.html, podcasts.py)
+                 ├── /nas-library/api/epub  EPUB upload and conversion (epub.py, reader.html)
                  ├── /classic           stock Kiwix home page
                  └── everything else    proxied to kiwix-serve (reading, search, OPDS)
 ```
@@ -58,6 +60,8 @@ browser ──► kiwix-library :8080 ──► kiwix-serve :8080 (internal)
 - The update check runs once a week, or on demand from **Book Store → Automatic Updates → Check Now**. The old version is deleted only after the new one is verified and live.
 - **Podcasts**: rss.com has no public directory API, so the Podcast Store reads its public community pages and each show's public RSS feed. **Get** downloads the latest 10, 25, 50 or all episodes (only from rss.com and the CDN it redirects audio to), then writes `podcast.rss.com_<show>_<YYYY-MM>.zim` with libzim: a show page, one page per episode with an `<audio>` player and notes, the cover, and a full-text index. Getting the same show again later builds a fresh file and replaces the old one once the new one is live. Episode notes are sanitised (no scripts, styles or remote images) before they go into the ZIM.
 - **Any RSS feed**: paste a podcast's RSS feed address (`https://…`, `feed://…` or just `host/path`) into the Podcast Store search box and press Enter. The show opens in the same details sheet and **Get** works the same way, writing `podcast.feed-<id>_<YYYY-MM>.zim`. Pasted feeds are remembered in `.downloads/podcast-feeds.json` and shown under **Your Feeds** on the store front. Their feed, cover and episodes may come from any host, but only from public internet addresses: every request and redirect is checked, so a pasted URL cannot make the NAS fetch anything on your home network.
+- Pasted feeds can be taken off **Your Feeds** with their **•••** menu. Episodes you already got stay in the library.
+- **EPUBs**: use **Add EPUB…** (Home or the sidebar) or drag `.epub` files onto the Library page. The file is uploaded to the server, checked (DRM-protected EPUBs are refused), and converted: each chapter becomes an HTML page, the cover becomes the book's cover and 48×48 illustration, and a reader page (`reader.html`) becomes the main page. `zimwriterfs` packs it into `epub_<title>-<id>_<YYYY-MM>.zim` with a full-text index, in the **My books** collection. Adding the same EPUB again replaces the older file. Reading position, bookmarks and reader settings are kept in the browser. Kiwix full-text search finds text in these books too, and a result opens in the reader at that chapter.
 - Files you add to or delete from the folder by hand are picked up within an hour.
 
 ## Configuration
@@ -72,7 +76,7 @@ Environment variables of the `library` service:
 
 ## Security
 
-There is no login. Anyone who can reach port 8080 can download, rename and delete books, and fetch podcasts. Keep it on your home network, or put it behind a reverse proxy with authentication.
+There is no login. Anyone who can reach port 8080 can download, rename and delete books, add EPUBs, and fetch podcasts. Keep it on your home network, or put it behind a reverse proxy with authentication.
 
 ## Credits
 

@@ -13,10 +13,12 @@
 
 - The Podcast Store browses the rss.com community directory, or takes any
   pasted RSS feed URL, and turns a podcast into an offline ZIM (podcasts.py).
+- EPUBs you own can be uploaded (POST /nas-library/api/epub); epub.py turns
+  each into a ZIM with zimwriterfs, read with a Books-style reader (reader.html).
 
 The Book Store only contacts Kiwix's own servers and mirrors; the Podcast Store
 only contacts rss.com, plus the public hosts of any feed you paste. Files are only deleted when you remove a book, or when
-an update or a rebuilt podcast replaces an older version.
+an update, a rebuilt podcast or a re-added EPUB replaces an older version.
 """
 import hashlib
 import http.client
@@ -32,6 +34,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import epub
 import podcasts
 
 ZIM_DIR = os.environ.get("ZIM_DIR", "/zims")
@@ -485,9 +488,9 @@ def updater_loop():
         time.sleep(3600)
 
 
-# ---------------------------------------------------------------- podcasts
-def register_podcast(path, replaced=()):
-    """Add a freshly built podcast ZIM; retire older builds of the same show."""
+# ---------------------------------------------------------------- podcasts and EPUBs
+def register_build(path, replaced=()):
+    """Add a ZIM we built (podcast or EPUB); retire older builds of the same book."""
     manage_add(path)
     for f in replaced:
         old_id = library_id(f)
@@ -498,13 +501,54 @@ def register_podcast(path, replaced=()):
         time.sleep(15)  # let kiwix-serve reload before the old file goes
         try:
             os.remove(os.path.join(ZIM_DIR, f))
-            print("replaced podcast", f, flush=True)
+            print("replaced older build", f, flush=True)
         except FileNotFoundError:
             pass
 
 
 podcasts.init(DL_DIR)
-builder = podcasts.Builder(ZIM_DIR, DL_DIR, set_job, register_podcast)
+builder = podcasts.Builder(ZIM_DIR, DL_DIR, set_job, register_build)
+
+
+def set_title_for(fname, title):
+    t = load_titles()
+    t[base_of(fname)] = title[:200]
+    tmp = TITLES + ".tmp"
+    json.dump(t, open(tmp, "w"), indent=1)
+    os.replace(tmp, TITLES)
+
+
+converter = epub.Converter(ZIM_DIR, DL_DIR, set_job, register_build, set_title_for)
+
+
+def receive_epub(handler):
+    """Stream an uploaded EPUB to disk and start converting it."""
+    n = int(handler.headers.get("Content-Length") or 0)
+    if n <= 0:
+        raise ValueError("Nothing was uploaded")
+    if n > epub.MAX_UPLOAD:
+        raise ValueError("That file is bigger than 1 GB")
+    if shutil.disk_usage(ZIM_DIR).free < 3 * n + (200 << 20):
+        raise ValueError("Not enough free space on the NAS")
+    name = urllib.parse.unquote(handler.headers.get("X-Filename") or "book.epub")
+    path = converter.upload_path()
+    left = n
+    with open(path, "wb") as fh:
+        while left:
+            chunk = handler.rfile.read(min(left, 1 << 20))
+            if not chunk:
+                break
+            fh.write(chunk)
+            left -= len(chunk)
+    if left:
+        os.remove(path)
+        raise ValueError("The upload was cut off")
+    with open(path, "rb") as fh:
+        if fh.read(4) != b"PK\x03\x04":
+            os.remove(path)
+            raise ValueError(f"{name} is not an EPUB file")
+    fname, book = converter.start(path, name)
+    return {"file": fname, "title": book["title"], "author": book["author"]}
 
 
 def podcast_status(slug):
@@ -650,6 +694,12 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"slug": podcasts.add_feed(body.get("url", ""))})
             except Exception as e:
                 return self.send_json({"error": f"Could not read that feed: {e}"}, 400)
+        if self.path == "/nas-library/api/epub":
+            try:
+                return self.send_json(receive_epub(self))
+            except Exception as e:
+                self.close_connection = True  # the rest of a refused upload is not read
+                return self.send_json({"error": str(e)}, 400)
         if self.path == "/nas-library/api/podcasts/feed/remove":
             try:
                 n = int(self.headers.get("Content-Length") or 0)
