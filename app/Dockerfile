@@ -11,6 +11,6 @@ RUN apk add --no-cache python3 ca-certificates \
  && python3 -m venv /venv \
  && /venv/bin/pip install --no-cache-dir libzim==4.1.0 pillow==11.3.0
 WORKDIR /app
-COPY app.py podcasts.py epub.py library.html home.html podcasts.html reader.html books.css books.js /app/
+COPY app.py podcasts.py epub.py maps.py library.html home.html podcasts.html maps.html reader.html books.css books.js /app/
 ENTRYPOINT []
 CMD ["/venv/bin/python3", "-u", "/app/app.py"]

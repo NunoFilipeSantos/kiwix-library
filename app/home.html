@@ -36,16 +36,20 @@ async function load() {
       icon: links.find(l => (l.getAttribute('rel') || '').includes('thumbnail'))?.getAttribute('href') || '',
       href: links.find(l => l.getAttribute('type') === 'text/html')?.getAttribute('href') || '#',
       video: tags.includes('_videos:yes'), id: g('id').replace('urn:uuid:', ''), epub: tags.includes('epub'),
+      map: tags.includes('osm') && tags.includes('maps'),
     };
   }).map(b => { const m = mine[b.id] || {}; return { ...b, origTitle: b.title, title: m.title || b.title, file: m.file, size: m.size, added: m.added }; })
     // books made from your EPUBs open straight in the reader and show their real cover
-    .map(b => b.epub && b.href !== '#' ? { ...b, coverImg: b.href + '/cover.jpg', href: b.href + '/index.html' } : b);
+    .map(b => b.epub && b.href !== '#' ? { ...b, coverImg: b.href + '/cover.jpg', href: b.href + '/index.html' } : b)
+    // StreetZim maps: their own shelf, a drawn map cover, and the title without the "OSM - " prefix
+    .map(b => b.map ? { ...b, video: false, category: 'Maps', author: b.author || 'OpenStreetMap contributors',
+      title: b.title === b.origTitle ? b.title.replace(/^OSM\s*[-–]\s*/i, '') : b.title, origTitle: b.origTitle.replace(/^OSM\s*[-–]\s*/i, '') } : b);
   route();
 }
 
 const cat = b => titleCase(b.category || 'other');
-const kind = b => b.video ? 'Video' : 'Book';
-const count = b => b.articles ? fmtN(b.articles) + (b.video ? ' items' : ' articles') : '';
+const kind = b => b.map ? 'Map' : b.video ? 'Video' : 'Book';
+const count = b => b.map ? (b.size ? 'Map · ' + fmtB(b.size) : 'Map') : b.articles ? fmtN(b.articles) + (b.video ? ' items' : ' articles') : '';
 const byDate = a => [...a].sort((x, y) => (y.date || '').localeCompare(x.date || ''));
 const byTitle = a => [...a].sort((x, y) => x.title.localeCompare(y.title));
 const ago = t => { const d = Math.round((Date.now() - t) / 864e5); return d < 1 ? 'Today' : d === 1 ? 'Yesterday' : d + ' days ago'; };
@@ -126,8 +130,8 @@ function viewSearch(q) {
     <div class="page" style="padding-top:28px" id="sres">${searchBody(q)}</div>`;
 }
 
-function viewGrid(title, list, sub) {
-  return `<div class="page"><h1>${esc(title)}</h1><p class="subtitle" style="margin:6px 0 44px">${esc(sub || `${list.length} item${list.length === 1 ? '' : 's'}`)}</p>
+function viewGrid(title, list, sub, note) {
+  return `<div class="page"><h1>${esc(title)}</h1><p class="subtitle" style="margin:6px 0 44px">${esc(sub || `${list.length} item${list.length === 1 ? '' : 's'}`)}${note ? ' · ' + note : ''}</p>
     ${list.length ? `<div class="lib">${list.map(libTile).join('')}</div>` : '<p class="empty">Nothing here yet.</p>'}</div>`;
 }
 
@@ -139,7 +143,9 @@ function route() {
   if (r === 'search') html = viewSearch(arg);
   else if (r === 'all') html = viewGrid('All', byTitle(books));
   else if (r === 'recent') html = viewGrid('Recently Added', byDate(books));
-  else if (r === 'books') html = viewGrid('Books', byTitle(books.filter(b => !b.video)));
+  else if (r === 'books') html = viewGrid('Books', byTitle(books.filter(b => !b.video && !b.map)));
+  else if (r === 'maps') html = viewGrid('Maps', byTitle(books.filter(b => b.map)), null,
+    `Offline street maps. Get more from the <a href="/nas-library/maps" style="color:var(--accent)">Map Store</a>.`);
   else if (r === 'videos') html = viewGrid('Videos', byTitle(books.filter(b => b.video)));
   else if (r === 'c') html = viewGrid(arg, byTitle(books.filter(b => cat(b) === arg)));
   else html = viewHome();

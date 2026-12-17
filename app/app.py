@@ -15,10 +15,13 @@
   pasted RSS feed URL, and turns a podcast into an offline ZIM (podcasts.py).
 - EPUBs you own can be uploaded (POST /nas-library/api/epub); epub.py turns
   each into a ZIM with zimwriterfs, read with a Books-style reader (reader.html).
+- The Map Store (maps.html, maps.py) lists StreetZim's offline OpenStreetMap
+  maps and downloads them from archive.org, checked against its SHA-1.
 
 The Book Store only contacts Kiwix's own servers and mirrors; the Podcast Store
-only contacts rss.com, plus the public hosts of any feed you paste. Files are only deleted when you remove a book, or when
-an update, a rebuilt podcast or a re-added EPUB replaces an older version.
+only contacts rss.com, plus the public hosts of any feed you paste; the Map Store only contacts
+streetzim.web.app and archive.org. Files are only deleted when you remove a book, or when
+an update, a rebuilt podcast, a re-added EPUB or a newer map replaces an older version.
 """
 import hashlib
 import http.client
@@ -35,6 +38,7 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import epub
+import maps
 import podcasts
 
 ZIM_DIR = os.environ.get("ZIM_DIR", "/zims")
@@ -115,7 +119,8 @@ TITLES = os.path.join(ZIM_DIR, ".titles.json")   # keyed by base name, so a rena
 
 
 def base_of(fname):
-    m = re.match(r"^(?P<base>.+)_(\d{4}-\d{2}[a-z]?)\.zim$", fname)
+    m = re.match(r"^(?P<base>.+)_(\d{4}-\d{2}[a-z]?)\.zim$", fname) or \
+        re.match(r"^(?P<base>osm-.+)-(\d{4}-\d{2}-\d{2}[a-z]?)\.zim$", fname)  # StreetZim maps
     return m.group("base") if m else fname[:-4]
 
 
@@ -289,7 +294,7 @@ def set_job(name, **kw):
         jobs.setdefault(name, {}).update(kw)
 
 
-def download(name, size, sha, mirrors):
+def download(name, size, sha, mirrors, after=None):
     part = os.path.join(DL_DIR, name + ".part")
     final = os.path.join(ZIM_DIR, name)
     complete = False
@@ -327,11 +332,12 @@ def download(name, size, sha, mirrors):
         size = os.path.getsize(part)
         set_job(name, state="verifying", speed=0)
         if sha:
-            h = hashlib.sha256()
+            algo, _, want = sha.rpartition(":")  # "sha1:<hex>" (archive.org) or a bare SHA-256 (Kiwix)
+            h = hashlib.new(algo or "sha256")
             with open(part, "rb") as fh:
                 for chunk in iter(lambda: fh.read(8 << 20), b""):
                     h.update(chunk)
-            if h.hexdigest() != sha:
+            if h.hexdigest() != want.lower():
                 os.remove(part)
                 raise RuntimeError("checksum mismatch, file removed")
         else:
@@ -342,6 +348,8 @@ def download(name, size, sha, mirrors):
         shutil.move(part, final)
         manage_add(final)
         set_job(name, state="done", done=size)
+        if after:
+            after(name)
     except Exception as e:
         set_job(name, state="error", error=str(e))
 
@@ -373,6 +381,10 @@ def start_download(url, wait=False):
         name, size, sha, mirrors = parse_meta4(url)
     else:
         name, size, sha, mirrors = resolve_direct(url)
+    return queue_download(name, size, sha, mirrors, wait)
+
+
+def queue_download(name, size, sha, mirrors, wait=False, after=None):
     if not mirrors:
         raise ValueError("no mirrors listed")
     if os.path.exists(os.path.join(ZIM_DIR, name)):
@@ -385,9 +397,9 @@ def start_download(url, wait=False):
             return name, "already downloading"
         jobs[name] = {"state": "queued", "size": size or 0, "done": 0, "speed": 0, "error": ""}
     if wait:
-        download(name, size, sha, mirrors)
+        download(name, size, sha, mirrors, after)
         return name, jobs.get(name, {}).get("state")
-    threading.Thread(target=download, args=(name, size, sha, mirrors), daemon=True).start()
+    threading.Thread(target=download, args=(name, size, sha, mirrors, after), daemon=True).start()
     return name, "started"
 
 
@@ -466,6 +478,17 @@ def run_update():
             os.remove(os.path.join(ZIM_DIR, f))
             note(f"Updated {f} -> {new_file}; old version deleted")
             updated += 1
+        try:
+            for slug, old in maps.updates(on_nas()):
+                note(f"New StreetZim map found for {old}")
+                name, state = start_map(slug, wait=True)
+                if os.path.exists(os.path.join(ZIM_DIR, name)) and library_id(name):
+                    note(f"Updated {old} -> {name}; old version deleted")
+                    updated += 1
+                else:
+                    note(f"Update of {old} failed ({jobs.get(name, {}).get('error') or state}); old version kept")
+        except Exception as e:
+            note(f"Map check failed: {e}")
         upd["last_check"] = int(time.time())
         note(f"Check finished: {updated} book(s) updated" if updated else "Check finished: everything is up to date")
     except Exception as e:
@@ -492,6 +515,11 @@ def updater_loop():
 def register_build(path, replaced=()):
     """Add a ZIM we built (podcast or EPUB); retire older builds of the same book."""
     manage_add(path)
+    retire(replaced)
+
+
+def retire(replaced):
+    """Take older versions out of Kiwix, then delete their files."""
     for f in replaced:
         old_id = library_id(f)
         if old_id:
@@ -504,6 +532,29 @@ def register_build(path, replaced=()):
             print("replaced older build", f, flush=True)
         except FileNotFoundError:
             pass
+
+
+# ---------------------------------------------------------------- maps (StreetZim)
+def start_map(slug, wait=False):
+    """Download a StreetZim map; once it is verified and live, older versions of it go."""
+    name, size, sha, mirrors = maps.resolve(slug)
+
+    def after(new):
+        old = [f for f in on_nas() if f != new and (maps.version(f) or ("",))[0] == slug]
+        if old:
+            retire(old)
+    return queue_download(name, size, sha, mirrors, wait, after)
+
+
+def map_status():
+    """slug -> {file, state, done, size, error} for maps on the NAS or downloading."""
+    out = {s: {"file": f, "state": "on_nas"} for s, f in maps.on_nas(on_nas()).items()}
+    with jobs_lock:
+        for name, j in jobs.items():
+            v = maps.version(name)
+            if v and j.get("state") != "done":
+                out[v[0]] = dict(out.get(v[0], {}), job=name, **{k: j.get(k) for k in ("state", "done", "size", "speed", "error")})
+    return out
 
 
 podcasts.init(DL_DIR)
@@ -597,6 +648,7 @@ class H(BaseHTTPRequestHandler):
             page = {"/": "home.html", "/index.html": "home.html",
                     "/nas-library": "library.html", "/nas-library/": "library.html",
                     "/nas-library/podcasts": "podcasts.html", "/nas-library/podcasts/": "podcasts.html",
+                    "/nas-library/maps": "maps.html", "/nas-library/maps/": "maps.html",
                     "/nas-library/books.css": "books.css", "/nas-library/books.js": "books.js"}.get(u.path)
             if page:
                 b = open(os.path.join(os.path.dirname(__file__), page), "rb").read()
@@ -617,6 +669,9 @@ class H(BaseHTTPRequestHandler):
                                            "updater": {**upd, "next_check": upd.get("last_check", 0) + UPDATE_EVERY}})
             if u.path == "/nas-library/api/mybooks":
                 return self.send_json(my_books())
+            if u.path == "/nas-library/api/maps":
+                return self.send_json({"tiers": maps.catalog(), "status": maps.mark_updates(map_status()),
+                                       "free": shutil.disk_usage(ZIM_DIR).free})
             if u.path.startswith("/nas-library/api/podcasts/"):
                 return self.podcast_get(u.path.rsplit("/", 1)[1], p)
             m = re.fullmatch(r"/nas-library/api/file/([0-9a-f-]+)", u.path)
@@ -694,6 +749,14 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"slug": podcasts.add_feed(body.get("url", ""))})
             except Exception as e:
                 return self.send_json({"error": f"Could not read that feed: {e}"}, 400)
+        if self.path == "/nas-library/api/maps/get":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                slug = json.loads(self.rfile.read(min(n, 10000)) or b"{}").get("slug", "")
+                name, msg = start_map(slug)
+                return self.send_json({"file": name, "message": msg})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
         if self.path == "/nas-library/api/epub":
             try:
                 return self.send_json(receive_epub(self))

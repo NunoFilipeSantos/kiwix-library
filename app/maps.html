@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Map Store</title>
+<link rel="stylesheet" href="/nas-library/books.css">
+<script src="/nas-library/books.js"></script>
+<style>
+  .tools { display: flex; gap: 12px; align-items: center; margin-top: 22px; flex-wrap: wrap; }
+  .tools .field { width: min(420px, 100%); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { border: 0; border-radius: 999px; padding: 6px 12px; background: var(--field); color: var(--text); font: 500 13px/1 -apple-system, sans-serif; cursor: pointer; }
+  .chip.on { background: var(--text); color: var(--bg); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 26px 24px; }
+  .mc { min-width: 0; display: flex; flex-direction: column; }
+  .mc .art { position: relative; aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; box-shadow: var(--shadow); background: #aad3df; }
+  .mc .art .mapart { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .mc .art .flag { position: absolute; left: 8px; top: 8px; background: rgba(0,0,0,.62); color: #fff; font: 600 10.5px/1 -apple-system, sans-serif; padding: 5px 7px; border-radius: 6px; }
+  .mc .row1 { display: flex; align-items: baseline; gap: 8px; margin-top: 10px; }
+  .mc .t { font: 600 15px/1.25 -apple-system, sans-serif; flex: 1; min-width: 0; }
+  .mc .sz { color: var(--sub); font-size: 12.5px; white-space: nowrap; }
+  .mc .d { color: var(--sub); font-size: 12.5px; line-height: 1.4; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .mc .feat { color: var(--sub); font-size: 11.5px; margin-top: 6px; }
+  .mc .act { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .mc .act a.sub { color: var(--sub); font-size: 12.5px; text-decoration: none; }
+  .mc .act a.sub:hover { color: var(--text); }
+  .mc .prog { flex: 1; } .mc .prog .bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 5px; }
+  .mc .prog .bar i { display: block; height: 100%; background: #2f74e0; }
+  .mc .prog small { color: var(--sub); font-size: 12px; }
+  .mc .err { color: #e5453b; font-size: 12px; }
+  .mc[hidden], section[hidden] { display: none !important; }
+  .credits { color: var(--sub); font-size: 12.5px; line-height: 1.5; }
+  .credits a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside id="side"></aside>
+  <main id="main"><div id="view">
+    <div class="page" style="padding-bottom:22px"><h1>Map Store</h1>
+      <p class="subtitle">Offline street maps of the whole world from <a href="https://streetzim.web.app" target="_blank" rel="noopener" style="color:var(--accent)">StreetZim</a>, built from OpenStreetMap. Search places, get directions and explore, with no internet.</p>
+      <div class="tools"><label class="field"><svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L18 18"/></svg><input type="search" id="q" placeholder="Search maps, like Portugal or Tokyo" autocomplete="off"></label>
+        <div class="chips" id="chips"></div></div></div>
+    <div id="bands"><p class="empty" style="padding:0 56px">Loading the map list…</p></div>
+  </div></main>
+</div>
+<script>
+let DATA = null, tier = 'all', timer;
+const fmtDay = d => d ? new Date(d + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const stLabel = { queued: 'Waiting…', downloading: 'Downloading', verifying: 'Checking the file…' };
+const contentHref = f => '/content/' + encodeURIComponent(f.replace(/\.zim$/, '')) + '/index.html';
+const newer = (m, st) => !!(st && st.update);
+
+function card(m) {
+  const st = DATA.status[m.slug] || {};
+  const busy = ['queued', 'downloading', 'verifying'].includes(st.state);
+  let act;
+  if (busy) {
+    const pct = st.size ? Math.floor(100 * (st.done || 0) / st.size) : 0;
+    act = `<div class="prog"><small>${stLabel[st.state]}${st.state === 'downloading' ? ` · ${pct}%${st.speed ? ' · ' + fmtB(st.speed) + '/s' : ''}` : ''}</small><div class="bar"><i style="width:${pct}%"></i></div></div>`;
+  } else if (st.file) {
+    act = `<a class="pill accent" href="${esc(contentHref(st.file))}">Open</a>` + (newer(m, st) ? `<button class="pill" data-get="${esc(m.slug)}">Update</button>` : '');
+  } else act = `<button class="pill solid" data-get="${esc(m.slug)}">Get</button>`;
+  if (m.preview && !busy) act += `<a class="sub" href="${esc(m.preview)}" target="_blank" rel="noopener" title="Look at this map online first, streamed from archive.org">Preview online ↗</a>`;
+  const flag = busy ? 'Downloading' : st.file ? (newer(m, st) ? 'Update available' : 'On your NAS') : '';
+  return `<div class="mc" data-slug="${esc(m.slug)}" data-text="${esc((m.title + ' ' + m.desc).toLowerCase())}">
+    <div class="art">${mapArt('osm_' + m.slug)}${flag ? `<span class="flag">${flag}</span>` : ''}</div>
+    <div class="row1"><div class="t">${esc(m.title)}</div><div class="sz">${esc(m.size_label)}</div></div>
+    <div class="d">${esc(m.desc)}</div>
+    <div class="feat">Updated ${esc(fmtDay(m.date))}${m.badges.length ? ' · ' + esc(m.badges.join(', ')) : ''}</div>
+    <div class="act">${act}</div>${st.state === 'error' ? `<div class="err">${esc(st.error || 'Download failed')}</div>` : ''}</div>`;
+}
+function render() {
+  const all = DATA.tiers.flatMap(t => t.maps);
+  const mine = all.filter(m => DATA.status[m.slug]);
+  $('#chips').innerHTML = [['all', 'All'], ...DATA.tiers.map((t, i) => [String(i), t.name.replace(/ &.*| —.*/, '')])]
+    .map(([k, n]) => `<button class="chip${tier === k ? ' on' : ''}" data-tier="${k}">${esc(n)}</button>`).join('');
+  $('#bands').innerHTML = (mine.length ? `<section class="band alt" data-mine><div class="head"><h2>On Your NAS</h2><p class="subtitle">${mine.length} map${mine.length === 1 ? '' : 's'} you can open offline.</p></div><div class="grid">${mine.map(card).join('')}</div></section>` : '')
+    + DATA.tiers.map((t, i) => `<section class="band${i % 2 ? ' alt' : ''}" data-tier="${i}"><div class="head"><h2>${esc(t.name)}</h2><p class="subtitle">${t.maps.length} maps</p></div><div class="grid">${t.maps.map(card).join('')}</div></section>`).join('')
+    + `<section class="band"><div class="credits">Maps by <a href="https://streetzim.web.app" target="_blank" rel="noopener">StreetZim</a> (MIT), downloaded from the Internet Archive and checked against its SHA-1 before they are added.
+      Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). Most maps include EOxCloudless satellite imagery, which is for non-commercial use only.
+      Maps you have are updated automatically when StreetZim publishes a newer build, together with your books.</div></section>`;
+  filter();
+}
+function filter() {
+  const q = ($('#q').value || '').trim().toLowerCase();
+  document.querySelectorAll('#bands section[data-tier]').forEach(s => {
+    let shown = 0;
+    s.querySelectorAll('.mc').forEach(c => { c.hidden = !!q && !c.dataset.text.includes(q); if (!c.hidden) shown++; });
+    s.hidden = (tier !== 'all' && s.dataset.tier !== tier) || !shown;
+  });
+  const mine = $('#bands section[data-mine]'); if (mine) mine.hidden = !!q || tier !== 'all';
+}
+async function load() {
+  try {
+    const r = await fetch('/nas-library/api/maps'); const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    DATA = j; render();
+    $('#side').innerHTML = sidebar('mapstore', [], `<div class="foot">${fmtB(j.free)} free on the NAS</div>`);
+    clearTimeout(timer);
+    if (Object.values(j.status).some(s => ['queued', 'downloading', 'verifying'].includes(s.state))) timer = setTimeout(refresh, 2000);
+  } catch (e) { $('#bands').innerHTML = `<p class="empty err" style="padding:0 56px">Could not load the StreetZim map list: ${esc(e.message)}</p>`; }
+}
+async function refresh() { const y = $('#main').scrollTop; await load(); $('#main').scrollTop = y; }
+function ask(title, msg, ok) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'scrim';
+    d.innerHTML = `<div class="alert"><h3>${esc(title)}</h3><p>${esc(msg)}</p><div class="btns"><button class="primary">${esc(ok)}</button><button>Cancel</button></div></div>`;
+    document.body.appendChild(d);
+    d.addEventListener('click', e => { const b = e.target.closest('button'); if (!b && e.target !== d) return; d.remove(); res(!!b && b.classList.contains('primary')); });
+  });
+}
+document.addEventListener('click', async e => {
+  const c = e.target.closest('[data-tier]'); if (c && c.classList.contains('chip')) { tier = c.dataset.tier; render(); return; }
+  const g = e.target.closest('[data-get]'); if (!g) return;
+  const m = DATA.tiers.flatMap(t => t.maps).find(x => x.slug === g.dataset.get), st = DATA.status[m.slug] || {};
+  const upd = !!st.file;
+  if (!await ask(`${upd ? 'Update' : 'Get'} “${m.title}”?`, `This downloads ${m.size_label} to the NAS (${fmtB(DATA.free)} free).${upd ? ' The older version is deleted once the new one is ready.' : ''}`, upd ? 'Update' : 'Get')) return;
+  g.disabled = true; g.textContent = 'Starting…';
+  try {
+    const r = await fetch('/nas-library/api/maps/get', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: m.slug }) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status);
+  } catch (err) { await ask('Could not start the download', err.message, 'OK'); }
+  refresh();
+});
+$('#q').addEventListener('input', filter);
+$('#side').innerHTML = sidebar('mapstore');
+load();
+</script>
+</body>
+</html>
