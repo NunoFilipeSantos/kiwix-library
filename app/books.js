@@ -147,8 +147,8 @@ function removeLink(l) {
 function linkSheet(l = null) {
   const [s, close] = sheet(`<h3>${l ? 'Edit Link' : 'New Link'}</h3>
     <p class="msg">Add a page to the sidebar, like an app on your home network.</p>
-    <label class="fl">Name<input id="ln" maxlength="40" placeholder="e.g. Sonarr" value="${esc(l?.name || '')}"></label>
-    <label class="fl">Address<input id="lu" placeholder="http://nas.local:8989" spellcheck="false" autocapitalize="off" value="${esc(l?.url || '')}"></label>
+    <label class="fl">Name<input id="ln" maxlength="40" placeholder="e.g. Home Assistant" value="${esc(l?.name || '')}"></label>
+    <label class="fl">Address<input id="lu" placeholder="http://nas.local:8123" spellcheck="false" autocapitalize="off" value="${esc(l?.url || '')}"></label>
     <div class="fl">Opens</div>
     <div class="seg" role="radiogroup"><button type="button" data-mode="tab">In a New Tab</button><button type="button" data-mode="embed">Inside the Library</button></div>
     <div class="chk" id="lchk"></div>
