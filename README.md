@@ -11,6 +11,7 @@ It runs next to the official `kiwix-serve` in Docker and adds:
 - **Podcast Store** that browses the [rss.com community](https://rss.com/community/) directory and turns any podcast into an offline book (or paste any podcast's RSS feed URL): every episode with its notes, artwork and an audio player, full-text searchable in Kiwix
 - **Your own EPUBs**: drop an EPUB you own on the Book Store's link box (or press **Get** with the box empty to pick one) and it is converted on the server into a ZIM with [zimwriterfs](https://github.com/openzim/zim-tools), then opens in a Books-style reader: page turns, two-page spreads, themes (Original, Quiet, Paper, Bold, Calm, Focus) with light and dark versions, text size, fonts, spacing and margins, contents, bookmarks and search
 - **Map Store** that browses the [StreetZim](https://streetzim.web.app/) catalogue of offline OpenStreetMap maps (continents, regions, countries, US states and cities) and downloads them to your server, with a **Maps** shelf in the Library: search places, get directions and explore with no internet
+- **Your own links** in the sidebar: add any page, like an app on your home network, and open it in a new tab or inside the library next to your books
 - **Automatic updates** that replace a book or map with its newer release once the new file is verified
 
 Everything is plain Python 3 and vanilla HTML/CSS/JS, with no build step. The only third-party packages are [python-libzim](https://github.com/openzim/python-libzim) and Pillow, used to write podcast ZIM files, plus the `zimwriterfs` binary from [zim-tools](https://github.com/openzim/zim-tools) for EPUBs (the Docker image downloads it).
@@ -36,6 +37,10 @@ Everything is plain Python 3 and vanilla HTML/CSS/JS, with no build step. The on
 | Maps | An offline map |
 | --- | --- |
 | ![Maps shelf](docs/screenshots/maps.png) | ![Offline map viewer](docs/screenshots/map-viewer.png) |
+
+| A link shown inside the library | Adding a link |
+| --- | --- |
+| ![A link shown inside the library](docs/screenshots/links-embedded.png) | ![New Link sheet](docs/screenshots/links-new.png) |
 
 ## Quick start
 
@@ -103,6 +108,7 @@ browser ──► kiwix-library :8080 ──► kiwix-serve :8080 (internal)
                  ├── /nas-library/podcasts  Podcast Store (podcasts.html, podcasts.py)
                  ├── /nas-library/api/epub  EPUB upload and conversion (epub.py, reader.html)
                  ├── /nas-library/maps  Map Store (maps.html, maps.py)
+                 ├── /nas-library/api/links  your sidebar links (links.py)
                  ├── /classic           stock Kiwix home page
                  └── everything else    proxied to kiwix-serve (reading, search, OPDS)
 ```
@@ -118,6 +124,7 @@ browser ──► kiwix-library :8080 ──► kiwix-serve :8080 (internal)
 - Pasted feeds can be taken off **Your Feeds** with their **•••** menu. Episodes you already got stay in the library.
 - **EPUBs**: in the **Book Store**, press **Get** with the link box empty to pick `.epub` files, or drag them onto the link box. The file is uploaded to the server, checked (DRM-protected EPUBs are refused), and converted: each chapter becomes an HTML page, the cover becomes the book's cover and 48×48 illustration, and a reader page (`reader.html`) becomes the main page. `zimwriterfs` packs it into `epub_<title>-<id>_<YYYY-MM>.zim` with a full-text index, in the **My books** collection. Adding the same EPUB again replaces the older file. Reading position, bookmarks and reader settings are kept in the browser. Kiwix full-text search finds text in these books too, and a result opens in the reader at that chapter.
 - **Maps**: the Map Store reads the public StreetZim catalogue page (cached for 6 hours). **Get** looks up the map's file on archive.org, downloads `osm-<area>-<YYYY-MM-DD>.zim` only from archive.org, checks it against archive.org's SHA-1 and adds it to the library, where it shows on the **Maps** shelf. Opening a map loads StreetZim's MapLibre viewer from inside the ZIM, so search, directions and the map itself work offline. The weekly update check also gets newer releases of maps you have and deletes the older file once the new one is live. Map data is © OpenStreetMap contributors (ODbL); the optional satellite layer comes from EOxCloudless, which is for non-commercial use.
+- **Links**: **New Link** at the bottom of the sidebar adds a page with a name, an address and how it opens: **In a New Tab**, or **Inside the Library**, where the page fills the window next to the sidebar with **Reload** and **Open in New Tab** buttons. Each link's **•••** menu can edit, move or remove it. Links are saved in `ZIM_DIR/.links.json`, so every device sees them. When you save a link the NAS opens the page once, to read its title, save its icon to `ZIM_DIR/.link-icons/` and check whether it allows being shown inside another page (`X-Frame-Options` and `Content-Security-Policy: frame-ancestors`). Many sites don't (DSM and Home Assistant, for example); those can only open in a new tab. Pages are never routed through the NAS: an embedded page loads straight from its own server in a sandboxed frame. Self-signed certificates are accepted for that one check, since only the page's headers, title and icon are read.
 - Files you add to or delete from the folder by hand are picked up within an hour.
 
 ## Configuration
@@ -132,7 +139,7 @@ Environment variables of the `library` service:
 
 ## Security
 
-There is no login. Anyone who can reach port 8080 can download, rename and delete books, add EPUBs, fetch podcasts, and download maps. Keep it on your home network, or put it behind a reverse proxy with authentication.
+There is no login. Anyone who can reach port 8080 can download, rename and delete books, add EPUBs, fetch podcasts, download maps, and add or change sidebar links. Keep it on your home network, or put it behind a reverse proxy with authentication.
 
 ## Deploying with a prebuilt image
 

@@ -135,10 +135,24 @@ function viewGrid(title, list, sub, note) {
     ${list.length ? `<div class="lib">${list.map(libTile).join('')}</div>` : '<p class="empty">Nothing here yet.</p>'}</div>`;
 }
 
+function viewLink(id) {
+  const l = LINKS.find(x => x.id === id);
+  if (!l) return `<div class="page"><h1>Link</h1><p class="empty">This link isn't in your sidebar any more.</p></div>`;
+  let host = l.url; try { host = new URL(l.url).host; } catch {}
+  return `<div class="embed"><div class="ebar">${l.icon ? `<img class="fav" src="${esc(l.icon)}" alt="">` : icon('globe')}<b>${esc(l.name)}</b><span class="host">${esc(host)}</span>
+    <span class="sp"></span><button class="eb" id="ereload" title="Reload">↻ Reload</button>
+    <a class="eb" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">Open in New Tab ↗</a></div>
+    <iframe id="eframe" data-id="${esc(l.id)}" data-url="${esc(l.url)}" src="${esc(l.url)}" title="${esc(l.name)}" referrerpolicy="no-referrer" allow="fullscreen; clipboard-write; autoplay"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"></iframe></div>`;
+}
+
 function route() {
   const h = decodeURIComponent(location.hash.slice(1)) || 'home';
   const [r, ...rest] = h.split('/'); const arg = rest.join('/');
-  $('#side').innerHTML = sidebar(r === 'c' ? 'c/' + arg : r, cats());
+  $('#side').innerHTML = sidebar(r === 'c' || r === 'link' ? r + '/' + arg : r, cats());
+  // keep an embedded page running when only the library around it changes
+  const f = $('#eframe'), l = LINKS.find(x => x.id === arg);
+  if (r === 'link' && f && f.dataset.id === arg && l && f.dataset.url === l.url) return;
   let html;
   if (r === 'search') html = viewSearch(arg);
   else if (r === 'all') html = viewGrid('All', byTitle(books));
@@ -147,10 +161,13 @@ function route() {
   else if (r === 'maps') html = viewGrid('Maps', byTitle(books.filter(b => b.map)), null,
     `Offline street maps. Get more from the <a href="/nas-library/maps" style="color:var(--accent)">Map Store</a>.`);
   else if (r === 'videos') html = viewGrid('Videos', byTitle(books.filter(b => b.video)));
+  else if (r === 'link') html = viewLink(arg);
   else if (r === 'c') html = viewGrid(arg, byTitle(books.filter(b => cat(b) === arg)));
   else html = viewHome();
-  document.title = r === 'search' ? 'Search' : r === 'home' ? 'Home' : 'Library';
+  document.title = r === 'search' ? 'Search' : r === 'home' ? 'Home' : r === 'link' ? (LINKS.find(x => x.id === arg)?.name || 'Link') : 'Library';
   $('#view').innerHTML = html; $('#main').scrollTop = 0;
+  $('#main').classList.toggle('framed', r === 'link');
+  $('#ereload')?.addEventListener('click', () => { const f = $('#eframe'); f.src = f.src; });
   const q = $('#q');
   if (q) {
     q.focus(); q.setSelectionRange(q.value.length, q.value.length);
@@ -221,9 +238,12 @@ document.addEventListener('click', e => {
 }, true);
 addEventListener('scroll', closeMenu, true);
 addEventListener('hashchange', route);
+// the sidebar links arrive after the page, and change when one is edited: show the link again if needed
+addEventListener('linkschange', () => { if (location.hash.startsWith('#link/')) route(); });
 
 $('#side').innerHTML = sidebar('home');
-load().catch(() => { $('#view').innerHTML = '<div class="page"><h1>Home</h1><p class="empty">Kiwix is starting. Reload in a moment.</p></div>'; });
+if (location.hash.startsWith('#link/')) route();
+load().catch(() => { if (location.hash.startsWith('#link/')) return; $('#view').innerHTML = '<div class="page"><h1>Home</h1><p class="empty">Kiwix is starting. Reload in a moment.</p></div>'; });
 </script>
 </body>
 </html>

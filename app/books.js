@@ -58,6 +58,8 @@ const ICONS = {
   map: '<path d="M2.5 5.2l4.8-1.9 5.4 1.9 4.8-1.9v11.5l-4.8 1.9-5.4-1.9-4.8 1.9z"/><path d="M7.3 3.3v11.5M12.7 5.2v11.5"/>',
   mapstore: '<path d="M10 17.5s-5.2-5-5.2-9a5.2 5.2 0 0110.4 0c0 4-5.2 9-5.2 9z"/><circle cx="10" cy="8.4" r="1.9"/>',
   add: '<circle cx="10" cy="10" r="7.5"/><path d="M10 6.5v7M6.5 10h7"/>',
+  globe: '<circle cx="10" cy="10" r="7.5"/><path d="M2.5 10h15M10 2.5c2.2 2.2 3 4.7 3 7.5s-.8 5.3-3 7.5c-2.2-2.2-3-4.7-3-7.5s.8-5.3 3-7.5z"/>',
+  newlink: '<path d="M10 4.5v11M4.5 10h11"/>',
   classic: '<rect x="3" y="3" width="14" height="14" rx="3"/><path d="M7 7h6M7 10h6M7 13h3"/>',
 };
 const icon = n => `<svg viewBox="0 0 20 20">${ICONS[n]}</svg>`;
@@ -70,5 +72,125 @@ function sidebar(active, cats = [], extra = '') {
     + `<h6>Library</h6>` + a('/#all', 'all', 'All', 'all') + a('/#recent', 'recent', 'Recently Added', 'recent')
     + a('/#books', 'books', 'Books', 'books') + a('/#maps', 'map', 'Maps', 'maps') + a('/#videos', 'video', 'Videos', 'videos')
     + (cats.length ? `<h6>Collections</h6>` + cats.map(([c, n]) => a('/#c/' + encodeURIComponent(c), 'list', c, 'c/' + c, n)).join('') : '')
+    + `<h6>Links</h6><div id="links-nav">${linksNav(active)}</div>`
+    + `<a class="nav addlink" href="#" data-newlink>${icon('newlink')}New Link</a>`
     + `<h6>More</h6>` + a('/classic', 'classic', 'Classic Kiwix view', 'classic') + extra;
 }
+
+// ---- Your own links: shortcuts to other pages, opened in a new tab or inside the library ----
+let LINKS = (() => { try { return JSON.parse(localStorage.getItem('kiwix_links')) || []; } catch { return []; } })();
+let linksActive = '';
+function linksNav(active = linksActive) {
+  linksActive = active;
+  return LINKS.map(l => {
+    const embed = l.mode === 'embed';
+    const ic = l.icon ? `<img class="fav" src="${esc(l.icon)}" alt="" onerror="this.outerHTML=icon('globe')">` : icon('globe');
+    return `<a class="nav link${active === 'link/' + l.id ? ' on' : ''}" href="${esc(embed ? '/#link/' + l.id : l.url)}"
+      ${embed ? '' : 'target="_blank" rel="noopener noreferrer"'} title="${esc(l.url)}">${ic}<span class="lt">${esc(l.name)}</span>
+      ${embed ? '' : '<span class="ext">↗</span>'}<button class="ldots" data-link="${esc(l.id)}" title="Edit link">•••</button></a>`;
+  }).join('');
+}
+function setLinks(list) {
+  LINKS = list; localStorage.setItem('kiwix_links', JSON.stringify(list));
+  const nav = document.getElementById('links-nav'); if (nav) nav.innerHTML = linksNav();
+  dispatchEvent(new Event('linkschange'));
+}
+const loadLinks = () => fetch('/nas-library/api/links').then(r => r.json()).then(j => setLinks(j.links || [])).catch(() => {});
+async function linkApi(what, body) {
+  const r = await fetch('/nas-library/api/links/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+}
+const LMI = { edit: '<path d="M3 13h2l7-7-2-2-7 7z"/><path d="M10 4l2 2"/>', up: '<path d="M8 13V3M4 7l4-4 4 4"/>',
+  down: '<path d="M8 3v10M4 9l4 4 4-4"/>', open: '<path d="M9 3h4v4M13 3L7 9"/><path d="M11 9.5V13H3V5h3.5"/>',
+  remove: '<path d="M3 4h10M6 4V2.5h4V4M4.5 4l.7 9.5h5.6l.7-9.5"/>' };
+const lmi = k => `<svg viewBox="0 0 16 16">${LMI[k]}</svg>`;
+function closeLinkMenu() { document.querySelector('.menu.lmenu')?.remove(); document.querySelectorAll('.ldots.on').forEach(d => d.classList.remove('on')); }
+function openLinkMenu(btn) {
+  closeLinkMenu(); const l = LINKS.find(x => x.id === btn.dataset.link); if (!l) return;
+  const i = LINKS.indexOf(l); btn.classList.add('on');
+  const m = document.createElement('div'); m.className = 'menu lmenu';
+  m.innerHTML = `<button data-act="edit">${lmi('edit')}Edit…</button>
+    ${l.mode === 'embed' ? `<button data-act="open">${lmi('open')}Open in New Tab</button>` : ''}<hr>
+    ${i > 0 ? `<button data-act="up">${lmi('up')}Move Up</button>` : ''}${i < LINKS.length - 1 ? `<button data-act="down">${lmi('down')}Move Down</button>` : ''}
+    ${LINKS.length > 1 ? '<hr>' : ''}<button data-act="remove">${lmi('remove')}Remove…</button>`;
+  document.body.appendChild(m);
+  const r = btn.getBoundingClientRect(), h = m.offsetHeight;
+  m.style.left = Math.min(innerWidth - m.offsetWidth - 8, r.left) + 'px';
+  m.style.top = (r.bottom + h + 6 > innerHeight ? r.top - h - 6 : r.bottom + 6) + 'px';
+  m.onclick = async e => {
+    const a = e.target.closest('[data-act]'); if (!a) return; closeLinkMenu();
+    if (a.dataset.act === 'edit') return linkSheet(l);
+    if (a.dataset.act === 'open') return open(l.url, '_blank', 'noopener,noreferrer');
+    if (a.dataset.act === 'remove') return removeLink(l);
+    setLinks((await linkApi('move', { id: l.id, step: a.dataset.act === 'up' ? -1 : 1 })).links);
+  };
+}
+function sheet(html) {
+  const s = document.createElement('div'); s.className = 'scrim'; s.innerHTML = `<div class="alert sheet" role="dialog">${html}</div>`;
+  document.body.appendChild(s);
+  const close = () => { s.remove(); removeEventListener('keydown', key, true); };
+  const key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  addEventListener('keydown', key, true);
+  s.addEventListener('click', e => { if (e.target === s || e.target.closest('[data-cancel]')) close(); });
+  return [s, close];
+}
+function removeLink(l) {
+  const [s, close] = sheet(`<h3>Remove “${esc(l.name)}” from the sidebar?</h3><p class="msg">Only the tab is removed, for every device. The page itself isn't touched.</p>
+    <div class="btns"><button class="danger" data-ok>Remove</button><button data-cancel>Cancel</button></div>`);
+  s.querySelector('[data-ok]').focus();
+  s.querySelector('[data-ok]').onclick = async e => {
+    e.target.disabled = true;
+    try { setLinks((await linkApi('remove', { id: l.id })).links); close(); if (location.hash === '#link/' + l.id) location.hash = 'home'; }
+    catch (err) { e.target.disabled = false; s.querySelector('.msg').textContent = err.message; }
+  };
+}
+function linkSheet(l = null) {
+  const [s, close] = sheet(`<h3>${l ? 'Edit Link' : 'New Link'}</h3>
+    <p class="msg">Add a page to the sidebar, like an app on your home network.</p>
+    <label class="fl">Name<input id="ln" maxlength="40" placeholder="e.g. Sonarr" value="${esc(l?.name || '')}"></label>
+    <label class="fl">Address<input id="lu" placeholder="http://nas.local:8989" spellcheck="false" autocapitalize="off" value="${esc(l?.url || '')}"></label>
+    <div class="fl">Opens</div>
+    <div class="seg" role="radiogroup"><button type="button" data-mode="tab">In a New Tab</button><button type="button" data-mode="embed">Inside the Library</button></div>
+    <div class="chk" id="lchk"></div>
+    <div class="btns"><button class="primary" data-ok>${l ? 'Save' : 'Add Link'}</button><button data-cancel>Cancel</button></div>`);
+  const $s = q => s.querySelector(q), name = $s('#ln'), url = $s('#lu'), chk = $s('#lchk');
+  let mode = l?.mode || 'tab', verdict = null, checked = '', seq = 0;
+  const paint = () => s.querySelectorAll('[data-mode]').forEach(b => {
+    b.classList.toggle('on', b.dataset.mode === mode); b.disabled = b.dataset.mode === 'embed' && verdict?.embeddable === false; });
+  const say = (cls, html) => { chk.className = 'chk ' + cls; chk.innerHTML = html; };
+  async function check() {
+    const v = url.value.trim(); if (!v || v === checked) return; checked = v;
+    const n = ++seq; say('busy', 'Checking the page…');
+    try {
+      const j = await linkApi('check', { url: v }); if (n !== seq) return;
+      verdict = j;
+      if (!name.value.trim() && j.title) name.placeholder = j.title;
+      if (!j.reachable) say('warn', `The NAS couldn't open this page, so it can't tell if it can be shown inside the library. You can still add it.`);
+      else if (j.embeddable) say('ok', '✓ This page can be shown inside the library.');
+      else { if (mode === 'embed') mode = 'tab'; say('warn', `This site can only open in a new tab: ${esc(j.reason)}.`); }
+    } catch (err) { if (n === seq) { verdict = null; say('err', esc(err.message)); } }
+    paint();
+  }
+  s.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { mode = b.dataset.mode; paint(); });
+  url.addEventListener('blur', check); url.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); check(); } });
+  name.addEventListener('keydown', e => { if (e.key === 'Enter') $s('[data-ok]').click(); });
+  $s('[data-ok]').onclick = async e => {
+    e.target.disabled = true; say('busy', l ? 'Saving…' : 'Adding the link…');
+    try {
+      const j = await linkApi('save', { id: l?.id, name: name.value, url: url.value, mode });
+      setLinks(j.links); close();
+      if (j.link.mode === 'embed' && !l) location.href = '/#link/' + j.link.id;
+      else if (l && j.link.mode !== 'embed' && location.hash === '#link/' + l.id) location.hash = 'home';
+    } catch (err) { e.target.disabled = false; say('err', esc(err.message)); }
+  };
+  paint(); (l ? name : url).focus();
+  if (l) { checked = l.url; verdict = { embeddable: l.embeddable, reason: l.reason }; if (l.embeddable === false) say('warn', `This site can only open in a new tab: ${esc(l.reason)}.`); paint(); }
+}
+document.addEventListener('click', e => {
+  const d = e.target.closest('.ldots');
+  if (d) { e.preventDefault(); e.stopImmediatePropagation(); return d.classList.contains('on') ? closeLinkMenu() : openLinkMenu(d); }
+  if (e.target.closest('[data-newlink]')) { e.preventDefault(); e.stopImmediatePropagation(); return linkSheet(); }
+  if (!e.target.closest('.lmenu')) closeLinkMenu();
+}, true);
+addEventListener('scroll', closeLinkMenu, true);
+addEventListener('DOMContentLoaded', loadLinks);

@@ -15,6 +15,9 @@
   pasted RSS feed URL, and turns a podcast into an offline ZIM (podcasts.py).
 - EPUBs you own can be uploaded (POST /nas-library/api/epub); epub.py turns
   each into a ZIM with zimwriterfs, read with a Books-style reader (reader.html).
+- Your own sidebar links (links.py) open other pages in a new tab or inside the
+  library; the NAS reads each page once on save, for its title, icon and whether
+  it may be embedded.
 - The Map Store (maps.html, maps.py) lists StreetZim's offline OpenStreetMap
   maps and downloads them from archive.org, checked against its SHA-1.
 
@@ -38,6 +41,7 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import epub
+import links
 import maps
 import podcasts
 
@@ -667,6 +671,20 @@ class H(BaseHTTPRequestHandler):
                 with jobs_lock:
                     return self.send_json({"jobs": jobs, "free": shutil.disk_usage(ZIM_DIR).free,
                                            "updater": {**upd, "next_check": upd.get("last_check", 0) + UPDATE_EVERY}})
+            if u.path == "/nas-library/api/links":
+                return self.send_json({"links": links.public()})
+            if u.path.startswith("/nas-library/api/links/icon/"):
+                try:
+                    b, ctype = links.icon(u.path.rsplit("/", 1)[1])
+                except (KeyError, OSError):
+                    return self.send_error(404)
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "max-age=604800")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers(); return self.wfile.write(b)
             if u.path == "/nas-library/api/mybooks":
                 return self.send_json(my_books())
             if u.path == "/nas-library/api/maps":
@@ -740,6 +758,25 @@ class H(BaseHTTPRequestHandler):
                 else:
                     remove_book(body.get("id", ""))
                 return self.send_json({"ok": True})
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
+        if self.path.startswith("/nas-library/api/links/"):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+                origin = self.headers.get("Origin") or "http://" + (self.headers.get("Host") or "")
+                what = self.path.rsplit("/", 1)[1]
+                if what == "check":
+                    info = links.check(body.get("url", ""), origin)
+                    return self.send_json({k: info[k] for k in ("url", "reachable", "embeddable", "reason", "title")})
+                if what == "save":
+                    return self.send_json({"link": links.save(body, origin), "links": links.public()})
+                if what == "remove":
+                    links.remove(body.get("id", ""))
+                    return self.send_json({"links": links.public()})
+                if what == "move":
+                    return self.send_json({"links": links.move(body.get("id", ""), int(body.get("step") or 0))})
+                return self.send_error(404)
             except Exception as e:
                 return self.send_json({"error": str(e)}, 400)
         if self.path == "/nas-library/api/podcasts/feed":

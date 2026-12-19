@@ -233,3 +233,48 @@ h2.link::after { content: ""; width: 7px; height: 7px; border-right: 2px solid v
 #drop { position: fixed; inset: 0; z-index: 70; background: rgba(47,116,224,.16); display: grid; place-items: center; pointer-events: none; }
 #drop div { border: 2.5px dashed #2f74e0; border-radius: 22px; padding: 46px 60px; background: var(--bg); text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
 #drop b { display: block; font: 700 22px/1.2 var(--serif); margin-bottom: 6px; } #drop span { color: var(--sub); }
+
+/* Your own links in the sidebar */
+aside a.nav.link { position: relative; }
+aside a.nav .lt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+aside a.nav .fav, .ebar .fav { width: 20px; height: 20px; flex: none; border-radius: 5px; object-fit: contain; }
+aside a.nav .ext { color: var(--sub); font-size: 12px; }
+aside a.nav .ldots { display: none; border: 0; background: transparent; color: var(--sub); border-radius: 5px; cursor: pointer;
+  font: 700 12px/1 -apple-system, sans-serif; letter-spacing: 1px; padding: 3px 4px 6px; margin: -4px -4px -4px 0; }
+aside a.nav:hover .ldots, aside a.nav .ldots.on { display: block; }
+aside a.nav:hover .ext { display: none; }
+aside a.nav .ldots:hover, aside a.nav .ldots.on { background: var(--sel); color: var(--text); }
+aside a.nav.addlink { color: var(--sub); }
+@media (hover: none) { aside a.nav .ldots { display: block; } aside a.nav .ext { display: none; } }
+
+/* New Link / Edit Link sheet */
+.alert.sheet { width: 380px; }
+.alert .fl { display: block; font-size: 12px; font-weight: 600; color: var(--sub); margin: 0 0 5px; }
+.alert .fl input { display: block; margin: 5px 0 12px; font-weight: 400; outline: none; }
+.alert .fl input:focus { outline: 2px solid #2f74e0; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(118,118,128,.16); margin-bottom: 10px; }
+.seg button { border: 0; background: transparent; border-radius: 6px; padding: 6px 4px; font: 500 12.5px/1.2 -apple-system, sans-serif; cursor: pointer; }
+.seg button.on { background: #fff; color: #1d1d1f; box-shadow: 0 1px 3px rgba(0,0,0,.18); font-weight: 600; }
+@media (prefers-color-scheme: dark) { .seg button.on { background: #636366; color: #fff; } }
+.seg button[disabled] { opacity: .4; cursor: default; }
+.chk { min-height: 18px; font-size: 12px; line-height: 1.35; margin-bottom: 12px; color: var(--sub); }
+.chk.ok { color: #248a3d; } .chk.warn { color: #b25000; } .chk.err { color: #e5453b; }
+@media (prefers-color-scheme: dark) { .chk.ok { color: #30d158; } .chk.warn { color: #ff9f0a; } }
+
+/* A link shown inside the library */
+main.framed { overflow: hidden; }
+main.framed #view { height: 100%; }
+.embed { display: flex; flex-direction: column; height: 100%; padding: 8px 8px 8px 8px; gap: 8px; }
+.ebar { display: flex; align-items: center; gap: 9px; padding: 4px 6px 0 10px; font-size: 13.5px; }
+.ebar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.ebar .host { color: var(--sub); font-size: 12.5px; }
+.ebar .sp { flex: 1; }
+.ebar .eb { border: 0; background: var(--pill); color: var(--pilltext); border-radius: 14px; padding: 5px 12px; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.ebar .eb:hover { filter: brightness(.95); }
+.embed iframe { flex: 1; width: 100%; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+@media (max-width: 860px) {
+  .embed { padding: 6px; gap: 6px; }
+  .ebar { padding: 2px 2px 0 6px; } .ebar .host { display: none; }
+  .ebar b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ebar .eb { white-space: nowrap; padding: 5px 10px; }
+}
