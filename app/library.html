@@ -24,25 +24,23 @@
   .err { color: #ff453a; }
   #more { display: block; margin: 34px auto 0; }
   #more[hidden] { display: none; }
-  .tools { display: flex; gap: 10px; align-items: center; margin-top: 22px; }
-  .tools .field { flex: 1; max-width: 520px; transition: box-shadow .15s, background .15s; }
-  .tools .field.drop { background: rgba(47,116,224,.14); box-shadow: 0 0 0 2px #2f74e0; }
-  .tools .field.drop input::placeholder { color: #2f74e0; }
-  .hint { font-size: 12.5px; color: var(--sub); margin-top: 8px; }
+  #qbox { width: min(560px, 100%); transition: box-shadow .15s, background .15s; }
+  #qbox.drop { background: rgba(47,116,224,.14); box-shadow: 0 0 0 2px #2f74e0; }
+  #qbox.drop input::placeholder { color: #2f74e0; }
+  .qadd { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 0; background: var(--pill); color: var(--sub); font: 500 17px/1 -apple-system, sans-serif; cursor: pointer; }
+  .qadd:hover { color: var(--text); }
+  .qmsg { text-align: center; font-size: 13px; color: var(--sub); margin: 8px 0 0; }
 </style>
 </head>
 <body>
 <div class="app">
   <aside id="side"></aside>
   <main id="main">
-    <div class="topsearch"><label><svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L18 18"/></svg>
-      <input type="search" id="q" placeholder="Search the Book Store" autocomplete="off"></label></div>
-    <div class="page" style="padding-top:26px;padding-bottom:26px"><h1>Book Store</h1>
-      <div class="tools"><label class="field"><svg viewBox="0 0 20 20"><path d="M8.5 11.5l3-3M9 6.5l1.3-1.3a3 3 0 014.2 4.2L13.2 10.7M11 13.5l-1.3 1.3a3 3 0 01-4.2-4.2L6.8 9.3"/></svg>
-        <input type="url" id="link" placeholder="Paste a .zim link, or drop an EPUB here" autocomplete="off"></label>
-        <button class="pill solid" id="linkbtn" title="Download the pasted .zim link. With the box empty, pick an EPUB to add.">Get</button></div>
-      <div class="hint">Leave the box empty and press Get to add an EPUB you own. It is converted on the NAS and appears in your library.</div>
-    </div>
+    <div class="topsearch"><label id="qbox"><svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L18 18"/></svg>
+      <input type="search" id="q" placeholder="Search the book store, paste a .zim URL or drop an EPUB file" autocomplete="off">
+      <button class="qadd" id="pick" title="Choose an EPUB file to add">+</button></label></div>
+    <p class="qmsg" id="qmsg" hidden></p>
+    <div class="page" style="padding-top:26px;padding-bottom:26px"><h1>Book Store</h1></div>
     <section class="band" style="padding-top:6px"><div class="banners" id="banners"></div></section>
     <section class="band alt"><div class="head"><h2 class="link" data-sort="newest">New &amp; Trending</h2><p class="subtitle">Recently published on library.kiwix.org.</p></div>
       <div class="shelf" id="newshelf"></div></section>
@@ -171,21 +169,25 @@ async function poll() {
   } catch (e) { timer = setTimeout(poll, 5000); }
 }
 
-$('#linkbtn').addEventListener('click', async () => {
-  const url = $('#link').value.trim(); if (!url) return pickEpub();
-  const b = $('#linkbtn'); b.disabled = true; b.textContent = 'Starting…';
-  try { const r = await api('download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }); $('#link').value = ''; b.textContent = r.message === 'started' ? 'Started' : r.message; poll(); }
-  catch (e) { alert(e.message); }
-  setTimeout(() => { b.disabled = false; b.textContent = 'Get'; }, 2500);
+/* One box: search the store, paste a .zim link (Return downloads it), or drop an EPUB */
+const isZimUrl = v => /^https?:\/\/\S+$/i.test(v);
+let msgT;
+function qmsg(t) { const m = $('#qmsg'); m.textContent = t; m.hidden = !t; clearTimeout(msgT); if (t) msgT = setTimeout(() => { m.hidden = true; }, 5000); }
+$('#q').addEventListener('keydown', async e => {
+  const url = $('#q').value.trim();
+  if (e.key !== 'Enter' || !isZimUrl(url)) return;
+  qmsg('Starting the download…');
+  try { const r = await api('download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }); $('#q').value = ''; qmsg(r.message === 'started' ? 'Download started. It appears in your library when it finishes.' : r.message); poll(); }
+  catch (err) { qmsg(err.message); }
 });
-$('#link').addEventListener('keydown', e => { if (e.key === 'Enter') $('#linkbtn').click(); });
+$('#pick').addEventListener('click', e => { e.preventDefault(); pickEpub(); });
 $('#checknow').addEventListener('click', async () => { $('#checknow').disabled = true; await api('check-updates', { method: 'POST' }); setTimeout(poll, 1000); });
-let deb; $('#q').addEventListener('input', () => { clearTimeout(deb); deb = setTimeout(() => { load(); if ($('#q').value.trim()) $('#browse').scrollIntoView({ behavior: 'smooth' }); }, 400); });
+let deb; $('#q').addEventListener('input', () => { clearTimeout(deb); const v = $('#q').value.trim(); if (isZimUrl(v)) return qmsg('Press Return to download this .zim to the NAS.'); qmsg(''); deb = setTimeout(() => { load(); if (v) $('#browse').scrollIntoView({ behavior: 'smooth' }); }, 400); });
 $('#lang').addEventListener('change', () => { load(); shelves(); });
 $('#cat').addEventListener('change', () => load());
 $('#sort').addEventListener('change', () => load());
 $('#more').addEventListener('click', () => load(false));
-// ---- Add your own EPUBs: press Get with the box empty, or drop EPUB files on the box ----
+// ---- Add your own EPUBs: the + in the search box, or drop EPUB files on it ----
 const STATES = { uploading: 'Uploading', queued: 'Waiting to convert…', converting: 'Converting…', building: 'Building the ZIM…', registering: 'Adding to your library…', done: 'Added', error: '' };
 let adds = [], addT;
 const adding = a => a.file && !['done', 'error'].includes(a.state);
@@ -252,9 +254,9 @@ function paintAdds() {
 document.addEventListener('click', e => {
   if (e.target.closest('#adds [data-clear]')) { adds = adds.filter(a => a.state === 'uploading' || adding(a)); paintAdds(); }
 });
-// drop EPUBs on the link box; anywhere else a dropped file is ignored instead of opening in the browser
+// drop EPUBs on the search box; anywhere else a dropped file is ignored instead of opening in the browser
 const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
-const box = $('#link').closest('.field');
+const box = $('#qbox');
 let dragN = 0;
 box.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragN++; box.classList.add('drop'); });
 box.addEventListener('dragleave', e => { if (hasFiles(e) && --dragN <= 0) { dragN = 0; box.classList.remove('drop'); } });
