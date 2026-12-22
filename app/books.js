@@ -125,8 +125,8 @@ function openLinkMenu(btn) {
     setLinks((await linkApi('move', { id: l.id, step: a.dataset.act === 'up' ? -1 : 1 })).links);
   };
 }
-function sheet(html) {
-  const s = document.createElement('div'); s.className = 'scrim'; s.innerHTML = `<div class="alert sheet" role="dialog">${html}</div>`;
+function linkBox(html) {
+  const s = document.createElement('div'); s.className = 'scrim'; s.innerHTML = `<div class="alert lsheet" role="dialog">${html}</div>`;
   document.body.appendChild(s);
   const close = () => { s.remove(); removeEventListener('keydown', key, true); };
   const key = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
@@ -135,7 +135,7 @@ function sheet(html) {
   return [s, close];
 }
 function removeLink(l) {
-  const [s, close] = sheet(`<h3>Remove “${esc(l.name)}” from the sidebar?</h3><p class="msg">Only the tab is removed, for every device. The page itself isn't touched.</p>
+  const [s, close] = linkBox(`<h3>Remove “${esc(l.name)}” from the sidebar?</h3><p class="msg">Only the tab is removed, for every device. The page itself isn't touched.</p>
     <div class="btns"><button class="danger" data-ok>Remove</button><button data-cancel>Cancel</button></div>`);
   s.querySelector('[data-ok]').focus();
   s.querySelector('[data-ok]').onclick = async e => {
@@ -145,7 +145,7 @@ function removeLink(l) {
   };
 }
 function linkSheet(l = null) {
-  const [s, close] = sheet(`<h3>${l ? 'Edit Link' : 'New Link'}</h3>
+  const [s, close] = linkBox(`<h3>${l ? 'Edit Link' : 'New Link'}</h3>
     <p class="msg">Add a page to the sidebar, like an app on your home network.</p>
     <label class="fl">Name<input id="ln" maxlength="40" placeholder="e.g. Home Assistant" value="${esc(l?.name || '')}"></label>
     <label class="fl">Address<input id="lu" placeholder="http://nas.local:8123" spellcheck="false" autocapitalize="off" value="${esc(l?.url || '')}"></label>

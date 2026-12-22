@@ -125,8 +125,9 @@ function searchBody(q) {
       ${[...books].sort((a, b) => b.articles - a.articles).slice(0, 7).map(b => sugg(`“${t}” in ${b.title}`, fullText(t, b), t)).join('')}
     </div><p class="subtitle" style="margin-top:14px">Press Return to search inside every book.</p>`;
 }
+const topSearch = q => `<div class="topsearch"><label>${icon('search')}<input id="q" type="search" placeholder="Search your library" autocomplete="off" value="${esc(q)}"></label></div>`;
 function viewSearch(q) {
-  return `<div class="topsearch"><label>${icon('search')}<input id="q" type="search" placeholder="Search your library" autocomplete="off" value="${esc(q)}"></label></div>
+  return `${topSearch(q)}
     <div class="page" style="padding-top:28px" id="sres">${searchBody(q)}</div>`;
 }
 
@@ -165,11 +166,13 @@ function route() {
   else if (r === 'c') html = viewGrid(arg, byTitle(books.filter(b => cat(b) === arg)));
   else html = viewHome();
   document.title = r === 'search' ? 'Search' : r === 'home' ? 'Home' : r === 'link' ? (LINKS.find(x => x.id === arg)?.name || 'Link') : 'Library';
+  if (r !== 'search' && r !== 'link') html = topSearch('') + html.replace('<div class="page"', '<div class="page" style="padding-top:26px"');
   $('#view').innerHTML = html; $('#main').scrollTop = 0;
   $('#main').classList.toggle('framed', r === 'link');
   $('#ereload')?.addEventListener('click', () => { const f = $('#eframe'); f.src = f.src; });
   const q = $('#q');
-  if (q) {
+  if (q && r !== 'search') q.addEventListener('input', () => { location.hash = '#search/' + encodeURIComponent(q.value); });
+  else if (q) {
     q.focus(); q.setSelectionRange(q.value.length, q.value.length);
     q.addEventListener('input', () => { history.replaceState(null, '', '#search/' + encodeURIComponent(q.value)); $('#sres').innerHTML = searchBody(q.value); });
     q.addEventListener('keydown', e => { if (e.key === 'Enter' && q.value.trim()) { remember(q.value.trim()); location.href = fullText(q.value.trim()); } });
