@@ -1,0 +1,6 @@
+# Used with ../docker-compose.yml by the "Build image" workflow: the image just built, plus a shared folder.
+services:
+  library:
+    image: kiwix-library:test
+    volumes:
+      - ./tests/tmp/shared:/folders/Shared:ro

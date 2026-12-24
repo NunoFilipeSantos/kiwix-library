@@ -157,7 +157,7 @@ There is no login. Anyone who can reach port 8080 can download, rename and delet
 
 ## Deploying with a prebuilt image
 
-Every push to `main` that touches `app/` starts the **Build image** workflow. It waits in the `nas-deploy` environment until the repo owner approves it in GitHub, then publishes `ghcr.io/nunofilipesantos/kiwix-library:latest` (and a tag for the commit).
+Every push to `main` that touches the app, its tests or `docker-compose.yml` starts the **Build image** workflow. It builds the image, starts it with `docker-compose.yml` and the pinned `kiwix-serve`, and runs `tests/smoke.py`: every page has to load without a script error, a sample EPUB is uploaded, converted, opened in the reader and found by search, another is added from a shared folder and downloaded, and both books are removed. If anything fails, nothing is published. If it all passes, that exact image is published as `ghcr.io/nunofilipesantos/kiwix-library:latest` (and a tag for the commit). Publishing runs in the `nas-deploy` environment, so it waits for approval while that environment has a required reviewer.
 
 To use the prebuilt image, replace `build: ./app` in the `library` service with:
 
