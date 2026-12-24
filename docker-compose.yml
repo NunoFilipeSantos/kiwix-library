@@ -17,7 +17,8 @@ services:
   # Official Kiwix reader. Not published; reached through the front end.
   # Reloads library.xml by itself when a book is added or removed.
   kiwix:
-    image: ghcr.io/kiwix/kiwix-tools:latest
+    # Pinned: 4.0 no longer reads library.xml, so newer versions would not start.
+    image: ghcr.io/kiwix/kiwix-tools:3.8.2
     container_name: kiwix
     entrypoint: []
     command:

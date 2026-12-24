@@ -1,4 +1,5 @@
-FROM ghcr.io/kiwix/kiwix-tools:latest
+# 4.0 dropped library.xml, which this app and kiwix-serve share. Keep in step with docker-compose.yml.
+FROM ghcr.io/kiwix/kiwix-tools:3.8.2
 # zimwriterfs from openzim/zim-tools turns uploaded EPUBs into ZIM files
 ARG ZIM_TOOLS=3.8.0
 RUN apk add --no-cache python3 ca-certificates \
