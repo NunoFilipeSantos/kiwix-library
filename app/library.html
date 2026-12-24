@@ -7,6 +7,7 @@
 <title>Book Store</title>
 <link rel="stylesheet" href="/nas-library/books.css">
 <script src="/nas-library/books.js"></script>
+<script src="/nas-library/epubfolders.js"></script>
 <style>
   .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 4px 0 26px; }
   .controls .field { flex: 1; min-width: 240px; }
@@ -38,7 +39,7 @@
   <main id="main">
     <div class="topsearch"><label id="qbox"><svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L18 18"/></svg>
       <input type="search" id="q" placeholder="Search the book store, paste a .zim URL or drop an EPUB file" autocomplete="off">
-      <button class="qadd" id="pick" title="Choose an EPUB file to add">+</button></label></div>
+      <button class="qadd" id="pick" title="Add EPUBs" aria-label="Add EPUBs" aria-haspopup="menu">+</button></label></div>
     <p class="qmsg" id="qmsg" hidden></p>
     <div class="page" style="padding-top:26px;padding-bottom:26px"><h1>Book Store</h1></div>
     <section class="band" style="padding-top:6px"><div class="banners" id="banners"></div></section>
@@ -180,14 +181,14 @@ $('#q').addEventListener('keydown', async e => {
   try { const r = await api('download', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }); $('#q').value = ''; qmsg(r.message === 'started' ? 'Download started. It appears in your library when it finishes.' : r.message); poll(); }
   catch (err) { qmsg(err.message); }
 });
-$('#pick').addEventListener('click', e => { e.preventDefault(); pickEpub(); });
+$('#pick').addEventListener('click', e => { e.preventDefault(); openAddMenu(e.currentTarget); });
 $('#checknow').addEventListener('click', async () => { $('#checknow').disabled = true; await api('check-updates', { method: 'POST' }); setTimeout(poll, 1000); });
 let deb; $('#q').addEventListener('input', () => { clearTimeout(deb); const v = $('#q').value.trim(); if (isZimUrl(v)) return qmsg('Press Return to download this .zim to the NAS.'); qmsg(''); deb = setTimeout(() => { load(); if (v) $('#browse').scrollIntoView({ behavior: 'smooth' }); }, 400); });
 $('#lang').addEventListener('change', () => { load(); shelves(); });
 $('#cat').addEventListener('change', () => load());
 $('#sort').addEventListener('change', () => load());
 $('#more').addEventListener('click', () => load(false));
-// ---- Add your own EPUBs: the + in the search box, or drop EPUB files on it ----
+// ---- Add your own EPUBs: the + in the search box, or drop EPUB files on it (menu and folders: epubfolders.js) ----
 const STATES = { uploading: 'Uploading', queued: 'Waiting to convert…', converting: 'Converting…', building: 'Building the ZIM…', registering: 'Adding to your library…', done: 'Added', error: '' };
 let adds = [], addT;
 const adding = a => a.file && !['done', 'error'].includes(a.state);
@@ -211,7 +212,7 @@ function upload(f) {
   x.upload.onprogress = e => { if (e.lengthComputable) { a.pct = e.loaded / e.total; paintAdds(); } };
   x.onload = () => {
     let j = {}; try { j = JSON.parse(x.responseText); } catch {}
-    if (x.status === 200) { Object.assign(a, { file: j.file, title: j.title, author: j.author, state: 'queued' }); pollAdds(); }
+    if (x.status === 200) { Object.assign(a, { file: j.file, title: j.title, author: j.author, warning: j.warning, state: 'queued' }); pollAdds(); }
     else Object.assign(a, { state: 'error', error: j.error || `Upload failed (${x.status})` });
     paintAdds();
   };
@@ -238,16 +239,19 @@ async function pollAdds() {
   paintAdds();
   if (adds.some(adding)) addT = setTimeout(pollAdds, 1500);
 }
+// one corner panel, shared by uploads and books added from a folder
+function addsPanel() { let p = $('.adds'); if (!p) { p = document.createElement('div'); p.className = 'adds'; document.body.appendChild(p); } return p; }
+function tidyAdds() { const p = $('.adds'); if (p && !p.children.length) p.remove(); }
 function paintAdds() {
   let el = $('#adds');
-  if (!adds.length) { el?.remove(); return; }
-  if (!el) { el = document.createElement('div'); el.id = 'adds'; el.className = 'adds'; document.body.appendChild(el); }
+  if (!adds.length) { el?.remove(); tidyAdds(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'adds'; el.className = 'item'; addsPanel().append(el); }
   el.innerHTML = `<div class="h"><b>${adds.some(a => a.state === 'uploading' || adding(a)) ? 'Adding to your library' : 'Your EPUBs'}</b>
     <button data-clear title="Close">✕</button></div>` + adds.map(a => {
       const pct = a.state === 'uploading' ? Math.round((a.pct || 0) * 100) : null;
       const line = a.state === 'error' ? `<span class="err">${esc(a.error)}</span>` : a.state === 'done'
         ? (a.href ? `<a href="${esc(a.href)}">Open</a>` : 'Added. It is on your Home shelf.') : `${STATES[a.state] || esc(a.state)}${pct != null ? ' ' + pct + '%' : ''}`;
-      return `<div class="it"><div class="t">${esc(a.title || a.name)}</div><div class="s">${line}</div>
+      return `<div class="it"><div class="t">${esc(a.title || a.name)}</div><div class="s">${line}</div>${a.warning ? `<div class="s"><span class="err">${esc(a.warning)}</span></div>` : ''}
         ${a.state !== 'done' && a.state !== 'error' ? `<div class="bar${pct == null ? ' spin' : ''}"><i style="width:${pct ?? 35}%"></i></div>` : ''}</div>`;
     }).join('');
 }
@@ -267,8 +271,9 @@ addEventListener('drop', e => { if (hasFiles(e)) e.preventDefault(); });
 // pick up conversions that are still running (page reloaded, or started on another device)
 fetch('/nas-library/api/status').then(r => r.json()).then(r => {
   for (const [file, j] of Object.entries(r.jobs || {}))
-    if (j.kind === 'epub' && !['done', 'error'].includes(j.state)) adds.push({ id: file, file, name: j.source || file, title: j.title, state: j.state });
+    if (j.kind === 'epub' && !j.watched && !['done', 'error'].includes(j.state)) adds.push({ id: file, file, name: j.source || file, title: j.title, state: j.state });
   if (adds.length) { paintAdds(); pollAdds(); }
+  if (r.epub_folder?.active) watchFolder();
 }).catch(() => {});
 $('#side').innerHTML = sidebar('store');
 banners();

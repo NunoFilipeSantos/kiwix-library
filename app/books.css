@@ -278,3 +278,30 @@ main.framed #view { height: 100%; }
   .ebar b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ebar .eb { white-space: nowrap; padding: 5px 10px; }
 }
+
+/* EPUB Folders sheet, its folder picker, and the shared corner panel */
+.menu.addmenu { position: fixed; z-index: 50; }
+.adds .item + .item { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; }
+.alert.efs { width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow-y: auto; padding: 22px 22px 18px; }
+.efs h3 { font-size: 17px; margin-bottom: 4px; } .efs .msg { margin-bottom: 16px; }
+.ecard { background: rgba(118,118,128,.14); border-radius: 11px; padding: 13px 14px; margin-bottom: 12px; }
+.ecard .top { display: flex; gap: 14px; align-items: flex-start; } .ecard .top > div { flex: 1; }
+.ecard b { font-size: 13.5px; } .ecard .d { font-size: 12.5px; color: var(--sub); margin-top: 3px; line-height: 1.4; }
+.sw { flex: none; width: 40px; height: 24px; border: 0; border-radius: 12px; background: rgba(118,118,128,.45); position: relative; cursor: pointer; transition: background .15s; }
+.sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); transition: left .15s; }
+.sw.on { background: #30b352; } .sw.on::after { left: 18px; }
+.efs button:focus-visible { outline: 2px solid #2f74e0; outline-offset: 2px; }
+.fr { display: flex; align-items: center; gap: 9px; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--line); font-size: 13px; }
+.fr span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fr button { border: 0; background: var(--pill); border-radius: 13px; padding: 5px 12px; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.fr svg, .pk svg { width: 18px; height: 18px; flex: none; fill: none; stroke: #4a90f0; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+.efs .st { font-size: 12px; color: var(--sub); margin-top: 9px; line-height: 1.5; overflow-wrap: anywhere; } .efs .bad { color: #e5453b; } .efs summary { cursor: pointer; }
+.pk { background: rgba(118,118,128,.14); border-radius: 11px; overflow-y: auto; max-height: 236px; margin-bottom: 12px; }
+.pk button { display: flex; align-items: center; gap: 9px; width: 100%; border: 0; background: transparent; padding: 10px 13px; font-size: 13.5px; text-align: left; cursor: pointer; }
+.pk button + button { border-top: 1px solid var(--line); }
+.pk span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk i { font-style: normal; color: var(--sub); font-size: 12px; } .pk button[disabled] { opacity: .45; cursor: default; }
+.pk .on { background: #2f74e0; color: #fff; } .pk .on svg { stroke: #fff; } .pk .on i { color: #fff; }
+.efs .chk { min-height: 0; margin-bottom: 10px; } .efs .chk:empty { display: none; }
+.efs .btns.two { grid-template-columns: 1fr 1fr; }
+.efs pre { margin: 0 0 12px; background: rgba(118,118,128,.14); border-radius: 9px; padding: 11px 13px; font: 12px/1.5 Menlo, "DejaVu Sans Mono", monospace; white-space: pre-wrap; }

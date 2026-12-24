@@ -479,6 +479,16 @@ class Converter:
         except Exception:
             os.remove(epub_path)
             raise
+        name, existing = self._queue(book, base, filename)
+        threading.Thread(target=self._run, args=(epub_path, name, existing), daemon=True).start()
+        return name, book
+
+    def convert(self, epub_path, book, base, filename):
+        """Convert an EPUB that stays where it is, and wait for it. Returns an error message, or ''."""
+        name, existing = self._queue(book, base, filename, watched=True)
+        return self._run(epub_path, name, existing, delete=False)
+
+    def _queue(self, book, base, filename, **extra):
         month = time.strftime("%Y-%m")
         existing = sorted(f for f in os.listdir(self.zim_dir) if f.startswith(base + "_") and f.endswith(".zim"))
         name = f"{base}_{month}.zim"
@@ -487,11 +497,10 @@ class Converter:
                 break
             name = f"{base}_{month}{suffix}.zim"
         self.set_job(name, state="queued", title=book["title"], author=book["author"], kind="epub", error="",
-                     source=os.path.basename(filename)[:200], started=int(time.time()))
-        threading.Thread(target=self._run, args=(epub_path, name, existing), daemon=True).start()
-        return name, book
+                     source=os.path.basename(filename)[:200], started=int(time.time()), **extra)
+        return name, existing
 
-    def _run(self, epub_path, name, existing):
+    def _run(self, epub_path, name, existing, delete=True):
         with self.lock:
             folder = os.path.join(self.work, name[:-4])
             tmp = os.path.join(self.work, name + ".tmp")
@@ -521,12 +530,15 @@ class Converter:
                 self.register(final, existing)
                 self.set_job(name, state="done", size=os.path.getsize(final))
                 print("converted epub", name, flush=True)
+                return ""
             except Exception as e:
-                self.set_job(name, state="error", error=str(e) if isinstance(e, EpubError) else f"Could not convert: {e}")
+                msg = str(e) if isinstance(e, EpubError) else f"Could not convert: {e}"
+                self.set_job(name, state="error", error=msg)
                 print("epub conversion failed", name, e, flush=True)
+                return msg
             finally:
                 shutil.rmtree(folder, ignore_errors=True)
-                for p in (epub_path, tmp):
+                for p in ((epub_path, tmp) if delete else (tmp,)):
                     try:
                         os.remove(p)
                     except FileNotFoundError:

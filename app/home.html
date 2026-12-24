@@ -38,7 +38,7 @@ async function load() {
       video: tags.includes('_videos:yes'), id: g('id').replace('urn:uuid:', ''), epub: tags.includes('epub'),
       map: tags.includes('osm') && tags.includes('maps'),
     };
-  }).map(b => { const m = mine[b.id] || {}; return { ...b, origTitle: b.title, title: m.title || b.title, file: m.file, size: m.size, added: m.added }; })
+  }).map(b => { const m = mine[b.id] || {}; return { ...b, origTitle: b.title, title: m.title || b.title, file: m.file, size: m.size, added: m.added, original: m.original }; })
     // books made from your EPUBs open straight in the reader and show their real cover
     .map(b => b.epub && b.href !== '#' ? { ...b, coverImg: b.href + '/cover.jpg', href: b.href + '/index.html' } : b)
     // StreetZim maps: their own shelf, a drawn map cover, and the title without the "OSM - " prefix
@@ -186,8 +186,8 @@ document.addEventListener('click', e => {
   if (o) { const l = store.get('kiwix_opened', []).filter(x => x.key !== o.dataset.open); l.unshift({ key: o.dataset.open, t: Date.now() }); store.set('kiwix_opened', l.slice(0, 20)); }
   const s = e.target.closest('[data-q]'); if (s) remember(s.dataset.q);
 });
-// ---- ••• menu: Share (download to this device), Rename…, Remove… ----
-const MI = { share: '<path d="M8 2v8M5 5l3-3 3 3"/><path d="M4 8H3v6h10V8h-1"/>', rename: '<path d="M3 13h2l7-7-2-2-7 7z"/><path d="M10 4l2 2"/>',
+// ---- ••• menu: Download EPUB (when the original is there), Download ZIM, Rename…, Remove… ----
+const MI = { down: '<path d="M8 2.5v8M5 7.5l3 3 3-3"/><path d="M3 11v2.5h10V11"/>', rename: '<path d="M3 13h2l7-7-2-2-7 7z"/><path d="M10 4l2 2"/>',
   remove: '<path d="M3 4h10M6 4V2.5h4V4M4.5 4l.7 9.5h5.6l.7-9.5"/>' };
 const mi = k => `<svg viewBox="0 0 16 16">${MI[k]}</svg>`;
 function closeMenu() { document.querySelector('.menu')?.remove(); document.querySelectorAll('.dots.on').forEach(d => d.classList.remove('on')); }
@@ -195,16 +195,16 @@ function openMenu(btn) {
   closeMenu(); const b = books.find(x => x.id === btn.dataset.menu); if (!b) return;
   btn.classList.add('on');
   const m = document.createElement('div'); m.className = 'menu';
-  m.innerHTML = `<button data-act="share">${mi('share')}Share (download to this device)</button><hr>
+  m.innerHTML = `${b.original ? `<button data-act="epub">${mi('down')}Download EPUB</button>` : ''}<button data-act="zim">${mi('down')}Download ZIM</button><hr>
     <button data-act="rename">${mi('rename')}Rename…</button><hr><button data-act="remove">${mi('remove')}Remove…</button>`;
   document.body.appendChild(m);
   const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
   m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w / 2 - 10)) + 'px';
   m.style.top = (r.bottom + h + 6 > innerHeight ? r.top - h - 6 : r.bottom + 6) + 'px';
-  m.onclick = e => { const a = e.target.closest('[data-act]'); if (!a) return; closeMenu(); ({ share, rename, remove })[a.dataset.act](b); };
+  m.onclick = e => { const a = e.target.closest('[data-act]'); if (!a) return; closeMenu(); ({ epub: b => save('epub-original/' + b.id, ''), zim: b => save('file/' + b.id, b.file), rename, remove })[a.dataset.act](b); };
 }
-function share(b) {
-  const a = document.createElement('a'); a.href = '/nas-library/api/file/' + b.id; a.download = b.file || ''; document.body.appendChild(a); a.click(); a.remove();
+function save(path, name) {
+  const a = document.createElement('a'); a.href = '/nas-library/api/' + path; a.download = name || ''; document.body.appendChild(a); a.click(); a.remove();
 }
 function dialog(html, onok) {
   const s = document.createElement('div'); s.className = 'scrim'; s.innerHTML = `<div class="alert" role="alertdialog">${html}</div>`;
@@ -231,7 +231,7 @@ function rename(b) {
   s.querySelector('[data-reset]')?.addEventListener('click', () => { s.querySelector('#newtitle').value = ''; s.querySelector('[data-ok]').click(); });
 }
 function remove(b) {
-  dialog(`<h3>Do you want to delete “${esc(b.title)}” from the NAS?</h3><p class="msg">The ${b.size ? fmtB(b.size) + ' ' : ''}file is deleted for every device. ${b.epub ? 'To get it back, add the EPUB again in the Book Store.' : 'You can download it again from the Book Store.'}</p>
+  dialog(`<h3>Do you want to delete “${esc(b.title)}” from the NAS?</h3><p class="msg">The ${b.size ? fmtB(b.size) + ' ' : ''}file is deleted for every device. ${b.epub ? (b.original ? 'The original EPUB is kept. ' : '') + 'To get the book back, upload the EPUB again in the Book Store.' : 'You can download it again from the Book Store.'}</p>
     <div class="btns"><button class="danger" data-ok>Delete</button><button data-cancel>Cancel</button></div>`,
     async () => { await post('remove', { id: b.id }); books = books.filter(x => x.id !== b.id); route(); });
 }

@@ -8,6 +8,8 @@ services:
       KIWIX_UPSTREAM: kiwix:8080
     volumes:
       - ./zims:/zims          # change to the folder that holds your .zim files
+      # Optional, for Book Store > + > EPUB Folders. Leave out :ro to keep uploaded originals in it.
+      # - /path/to/Ebooks:/folders/Ebooks:ro
     ports:
       - "8080:8080"
     restart: unless-stopped

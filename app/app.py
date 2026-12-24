@@ -15,6 +15,8 @@
   pasted RSS feed URL, and turns a podcast into an offline ZIM (podcasts.py).
 - EPUBs you own can be uploaded (POST /nas-library/api/epub); epub.py turns
   each into a ZIM with zimwriterfs, read with a Books-style reader (reader.html).
+- Uploaded originals can be kept in a folder, and an existing folder of EPUBs can be
+  added automatically (folders.py); files in it are only read.
 - Your own sidebar links (links.py) open other pages in a new tab or inside the
   library; the NAS reads each page once on save, for its title, icon and whether
   it may be embedded.
@@ -41,6 +43,7 @@ import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import epub
+import folders
 import links
 import maps
 import podcasts
@@ -137,7 +140,7 @@ def load_titles():
 
 def my_books():
     """id -> {file, base, size, added, title} for every book on the NAS."""
-    out, titles = {}, load_titles()
+    out, titles, originals = {}, load_titles(), epub_folders.originals()
     try:
         root = ET.parse(LIBRARY).getroot()
     except Exception:
@@ -149,7 +152,7 @@ def my_books():
             continue
         st = os.stat(p)
         out[b.get("id")] = {"file": f, "base": base_of(f), "size": st.st_size, "added": int(st.st_mtime),
-                            "title": titles.get(base_of(f), "")}
+                            "title": titles.get(base_of(f), ""), "original": base_of(f) in originals}
     return out
 
 
@@ -182,6 +185,7 @@ def remove_book(bid):
         subprocess.run(["kiwix-manage", LIBRARY, "remove", bid], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     time.sleep(3)  # let kiwix-serve drop the book before the file goes
+    epub_folders.book_removed(b["base"])
     os.remove(path)
     print("removed by user", b["file"], flush=True)
 
@@ -576,6 +580,15 @@ def set_title_for(fname, title):
 converter = epub.Converter(ZIM_DIR, DL_DIR, set_job, register_build, set_title_for)
 
 
+def busy_epubs():
+    """Base names of EPUBs being converted right now."""
+    with jobs_lock:
+        return {base_of(n) for n, j in jobs.items() if j.get("kind") == "epub" and j.get("state") not in ("done", "error")}
+
+
+epub_folders = folders.Folders(ZIM_DIR, converter, on_nas, base_of, busy_epubs)
+
+
 def receive_epub(handler):
     """Stream an uploaded EPUB to disk and start converting it."""
     n = int(handler.headers.get("Content-Length") or 0)
@@ -602,8 +615,14 @@ def receive_epub(handler):
         if fh.read(4) != b"PK\x03\x04":
             os.remove(path)
             raise ValueError(f"{name} is not an EPUB file")
+    try:
+        book, base = epub.peek(path)
+    except Exception:
+        os.remove(path)
+        raise
+    warning = epub_folders.uploaded(path, book, base)
     fname, book = converter.start(path, name)
-    return {"file": fname, "title": book["title"], "author": book["author"]}
+    return {"file": fname, "title": book["title"], "author": book["author"], "warning": warning}
 
 
 def podcast_status(slug):
@@ -653,7 +672,8 @@ class H(BaseHTTPRequestHandler):
                     "/nas-library": "library.html", "/nas-library/": "library.html",
                     "/nas-library/podcasts": "podcasts.html", "/nas-library/podcasts/": "podcasts.html",
                     "/nas-library/maps": "maps.html", "/nas-library/maps/": "maps.html",
-                    "/nas-library/books.css": "books.css", "/nas-library/books.js": "books.js"}.get(u.path)
+                    "/nas-library/books.css": "books.css", "/nas-library/books.js": "books.js",
+                    "/nas-library/epubfolders.js": "epubfolders.js"}.get(u.path)
             if page:
                 b = open(os.path.join(os.path.dirname(__file__), page), "rb").read()
                 self.send_response(200)
@@ -670,7 +690,27 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/nas-library/api/status":
                 with jobs_lock:
                     return self.send_json({"jobs": jobs, "free": shutil.disk_usage(ZIM_DIR).free,
+                                           "epub_folder": epub_folders.progress,
                                            "updater": {**upd, "next_check": upd.get("last_check", 0) + UPDATE_EVERY}})
+            if u.path == "/nas-library/api/epub-folders":
+                return self.send_json(epub_folders.public(with_tree=p.get("folders") == "1"))
+            m = re.fullmatch(r"/nas-library/api/epub-original/([0-9a-f-]+)", u.path)
+            if m:
+                path = epub_folders.originals().get(book_by_id(m.group(1))["base"])
+                if not path:
+                    return self.send_json({"error": "The original EPUB of this book isn't available"}, 404)
+                with open(path, "rb") as fh:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/epub+zip")
+                    self.send_header("Content-Length", str(os.fstat(fh.fileno()).st_size))
+                    self.send_header("Content-Disposition", "attachment; filename*=UTF-8''"
+                                     + urllib.parse.quote(os.path.basename(path), safe="", errors="replace"))
+                    self.end_headers()
+                    try:
+                        shutil.copyfileobj(fh, self.wfile, 4 << 20)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+                return
             if u.path == "/nas-library/api/links":
                 return self.send_json({"links": links.public()})
             if u.path.startswith("/nas-library/api/links/icon/"):
@@ -779,6 +819,12 @@ class H(BaseHTTPRequestHandler):
                 return self.send_error(404)
             except Exception as e:
                 return self.send_json({"error": str(e)}, 400)
+        if self.path == "/nas-library/api/epub-folders":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                return self.send_json(epub_folders.save(json.loads(self.rfile.read(min(n, 10000)) or b"{}")))
+            except Exception as e:
+                return self.send_json({"error": str(e)}, 400)
         if self.path == "/nas-library/api/podcasts/feed":
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -875,6 +921,7 @@ if __name__ == "__main__":
     sync_library()
     load_state()
     threading.Thread(target=updater_loop, daemon=True).start()
+    threading.Thread(target=epub_folders.loop, daemon=True).start()
     # leftover partial downloads from a restart can be resumed by clicking Download again
     print(f"listening on {PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
